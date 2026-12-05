@@ -4,6 +4,7 @@ import {
   Package,
   ShoppingCart,
   Wallet,
+  ClipboardList,
   LogOut,
   ExternalLink,
   RotateCcw,
@@ -13,9 +14,11 @@ import AdminLogin from '../components/admin/AdminLogin';
 import ProductsStockTab from '../components/admin/ProductsStockTab';
 import RegisterSaleTab from '../components/admin/RegisterSaleTab';
 import CashHistoryTab from '../components/admin/CashHistoryTab';
+import SupplierOrdersTab from '../components/admin/SupplierOrdersTab';
 
 const TABS = [
   { id: 'productos', label: 'Productos y Stock', icon: Package },
+  { id: 'pedidos', label: 'Pedidos al Proveedor', icon: ClipboardList },
   { id: 'ventas', label: 'Registrar Venta', icon: ShoppingCart },
   { id: 'caja', label: 'Caja e Historial', icon: Wallet },
 ];
@@ -102,18 +105,17 @@ export default function AdminPage() {
       {/* Contenido de pestaña */}
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
         {activeTab === 'productos' && <ProductsStockTab />}
+        {activeTab === 'pedidos' && <SupplierOrdersTab />}
         {activeTab === 'ventas' && (
           <RegisterSaleTab onSaleCompleted={() => setActiveTab('caja')} />
         )}
         {activeTab === 'caja' && <CashHistoryTab />}
       </main>
 
-      {/* Footer Admin con botón discreto Resetear datos de prueba */}
+      {/* Footer Admin con botón discreto Resetear datos */}
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 py-3.5 text-xs text-slate-500 sm:flex-row sm:px-6">
-          <span>
-            Prototipo Frontend-First · Persistencia local en navegador
-          </span>
+          <span>SC Indumentaria · Persistencia local en navegador</span>
           <button
             type="button"
             onClick={handleReset}
@@ -125,7 +127,7 @@ export default function AdminPage() {
           >
             <RotateCcw className="h-3.5 w-3.5" />
             {confirmReset
-              ? 'Confirmar reseteo de datos de prueba'
+              ? 'Confirmar reseteo de datos'
               : 'Resetear datos de prueba'}
           </button>
         </div>

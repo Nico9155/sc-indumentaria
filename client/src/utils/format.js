@@ -18,8 +18,11 @@ export function formatDateTime(isoString) {
   }).format(date);
 }
 
-export function getWhatsAppUrl({ producto, color, talle, precio }) {
+export function getWhatsAppUrl({ producto, color, talle, precio, esPorPedido }) {
   const phone = '5493454137295';
-  const message = `Hola SC Indumentaria! Quiero consultar por:\n• Producto: ${producto}\n• Color: ${color}\n• Talle: ${talle}\n• Precio publicado: ${formatARS(precio)}\n¿Tienen disponibilidad?`;
+  const header = esPorPedido
+    ? 'Hola SC Indumentaria! Quiero consultar/encargar POR PEDIDO:'
+    : 'Hola SC Indumentaria! Quiero comprar (en stock):';
+  const message = `${header}\n• Producto: ${producto}\n• Color: ${color}\n• Talle: ${talle}\n• Precio publicado: ${formatARS(precio)}`;
   return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
 }

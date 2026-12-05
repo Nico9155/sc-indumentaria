@@ -4,12 +4,14 @@ import {
   INITIAL_PRODUCTOS,
   INITIAL_VENTAS,
   INITIAL_MOVIMIENTOS_STOCK,
+  INITIAL_PEDIDOS_PROVEEDOR,
 } from '../data/mockData';
 
 const STORAGE_KEYS = {
-  productos: 'sc_indumentaria_productos_v1',
-  ventas: 'sc_indumentaria_ventas_v1',
-  movimientos: 'sc_indumentaria_movimientos_stock_v1',
+  productos: 'sc_indumentaria_productos_v3',
+  ventas: 'sc_indumentaria_ventas_v2',
+  movimientos: 'sc_indumentaria_movimientos_stock_v2',
+  pedidosProveedor: 'sc_indumentaria_pedidos_proveedor_v2',
   auth: 'sc_indumentaria_admin_auth_v1',
 };
 
@@ -36,6 +38,9 @@ export function StoreProvider({ children }) {
   const [movimientosStock, setMovimientosStock] = useState(() =>
     readStorage(STORAGE_KEYS.movimientos, INITIAL_MOVIMIENTOS_STOCK)
   );
+  const [pedidosProveedor, setPedidosProveedor] = useState(() =>
+    readStorage(STORAGE_KEYS.pedidosProveedor, INITIAL_PEDIDOS_PROVEEDOR)
+  );
   const [adminUser, setAdminUser] = useState(() =>
     readStorage(STORAGE_KEYS.auth, null)
   );
@@ -56,6 +61,13 @@ export function StoreProvider({ children }) {
   }, [movimientosStock]);
 
   useEffect(() => {
+    localStorage.setItem(
+      STORAGE_KEYS.pedidosProveedor,
+      JSON.stringify(pedidosProveedor)
+    );
+  }, [pedidosProveedor]);
+
+  useEffect(() => {
     if (adminUser) {
       localStorage.setItem(STORAGE_KEYS.auth, JSON.stringify(adminUser));
     } else {
@@ -66,7 +78,7 @@ export function StoreProvider({ children }) {
   const loginAdmin = useCallback((email) => {
     setAdminUser({
       email: email || 'admin@scindumentaria.com',
-      nombre: 'Administrador Demo',
+      nombre: 'Administrador',
       loggedAt: new Date().toISOString(),
     });
   }, []);
@@ -75,7 +87,6 @@ export function StoreProvider({ children }) {
     setAdminUser(null);
   }, []);
 
-  // Aplica un lote de cambios de stock confirmados manualmente y registra el historial
   const applyStockChanges = useCallback(
     (changes) => {
       if (!changes || changes.length === 0) return 0;
@@ -141,7 +152,7 @@ export function StoreProvider({ children }) {
             max,
             p.variantes.reduce((vMax, v) => Math.max(vMax, v.id), 0)
           ),
-        nextProdId * 100
+        nextProdId * 1000
       );
 
       let varSeq = maxVarId + 1;
@@ -150,13 +161,13 @@ export function StoreProvider({ children }) {
         producto_id: nextProdId,
         sku:
           v.sku ||
-          `${(newProductData.codigo || `PRD${nextProdId}`).toUpperCase()}-${v.color
+          `${(newProductData.codigo || `SC-${nextProdId}`).toUpperCase()}-${v.color
             .slice(0, 3)
             .toUpperCase()}-${v.talle}`,
         color: v.color,
         color_hex: v.color_hex || '#1E293B',
         talle: v.talle,
-        imagen_url: v.imagen_url || '/img/rem01-negro.jpg',
+        imagen_url: v.imagen_url || '/productos/pantalon-cargo-azul.jpg',
         stock: Math.max(0, Number(v.stock) || 0),
         costo: Math.max(0, Number(v.costo) || 0),
         precio_normal: Math.max(0, Number(v.precio_normal) || 0),
@@ -165,12 +176,15 @@ export function StoreProvider({ children }) {
 
       const created = {
         id: nextProdId,
-        codigo: (newProductData.codigo || `PRD0${nextProdId}`).toUpperCase(),
+        codigo: (newProductData.codigo || `SC-PRD-0${nextProdId}`).toUpperCase(),
         nombre: newProductData.nombre.trim(),
         categoria_id: Number(newProductData.categoria_id),
         descripcion: newProductData.descripcion.trim(),
-        min_mayorista: Number(newProductData.min_mayorista) || 6,
+        destacados: [],
+        nota_precio: null,
+        min_mayorista: Number(newProductData.min_mayorista) || 5,
         activo: true,
+        tabla_medidas_url: null,
         created_at: new Date().toISOString(),
         variantes,
       };
@@ -187,7 +201,6 @@ export function StoreProvider({ children }) {
 
       const now = new Date().toISOString();
 
-      // Agrupar cantidades vendidas por variante para descontar y registrar movimientos exactos
       const qtyByVariant = new Map();
       items.forEach((it) => {
         qtyByVariant.set(
@@ -230,7 +243,6 @@ export function StoreProvider({ children }) {
         setMovimientosStock((prev) => [...saleMovements, ...prev]);
       }
 
-      // Registrar venta con detalle_ventas
       setVentas((prev) => {
         const nextVentaId = prev.reduce((max, v) => Math.max(max, v.id), 1000) + 1;
         const detalle_ventas = items.map((it, idx) => ({
@@ -274,15 +286,52 @@ export function StoreProvider({ children }) {
     [productos]
   );
 
+  // Pedidos al Proveedor (persistidos en localStorage, listos para migrar a Supabase)
+  const addSupplierOrder = useCallback((orderData) => {
+    const qty = Math.max(1, Number(orderData.cantidad) || 1);
+    const costoUnit = Math.max(0, Number(orderData.costo_unitario) || 0);
+    const newOrder = {
+      id: Date.now(),
+      fecha: new Date().toISOString(),
+      cliente_nombre: orderData.cliente_nombre.trim(),
+      producto_id: orderData.producto_id,
+      producto_nombre: orderData.producto_nombre,
+      variante_id: orderData.variante_id,
+      color: orderData.color,
+      talle: orderData.talle,
+      cantidad: qty,
+      costo_unitario: costoUnit,
+      subtotal_costo: costoUnit * qty,
+      estado: orderData.estado || 'Pendiente',
+    };
+    setPedidosProveedor((prev) => [newOrder, ...prev]);
+    return newOrder;
+  }, []);
+
+  const updateSupplierOrderStatus = useCallback((orderId, newStatus) => {
+    setPedidosProveedor((prev) =>
+      prev.map((o) => (o.id === orderId ? { ...o, estado: newStatus } : o))
+    );
+  }, []);
+
+  const deleteSupplierOrder = useCallback((orderId) => {
+    setPedidosProveedor((prev) => prev.filter((o) => o.id !== orderId));
+  }, []);
+
   const resetDemoData = useCallback(() => {
     setProductos(INITIAL_PRODUCTOS);
     setVentas(INITIAL_VENTAS);
     setMovimientosStock(INITIAL_MOVIMIENTOS_STOCK);
+    setPedidosProveedor(INITIAL_PEDIDOS_PROVEEDOR);
     localStorage.setItem(STORAGE_KEYS.productos, JSON.stringify(INITIAL_PRODUCTOS));
     localStorage.setItem(STORAGE_KEYS.ventas, JSON.stringify(INITIAL_VENTAS));
     localStorage.setItem(
       STORAGE_KEYS.movimientos,
       JSON.stringify(INITIAL_MOVIMIENTOS_STOCK)
+    );
+    localStorage.setItem(
+      STORAGE_KEYS.pedidosProveedor,
+      JSON.stringify(INITIAL_PEDIDOS_PROVEEDOR)
     );
   }, []);
 
@@ -293,6 +342,7 @@ export function StoreProvider({ children }) {
         productos,
         ventas,
         movimientosStock,
+        pedidosProveedor,
         adminUser,
         loginAdmin,
         logoutAdmin,
@@ -300,6 +350,9 @@ export function StoreProvider({ children }) {
         toggleProductActive,
         createProduct,
         registerSale,
+        addSupplierOrder,
+        updateSupplierOrderStatus,
+        deleteSupplierOrder,
         resetDemoData,
       }}
     >

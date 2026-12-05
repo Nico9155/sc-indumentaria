@@ -1,27 +1,28 @@
-// Estructura alineada al futuro esquema relacional en PostgreSQL (Supabase):
-// categorias, productos (con baja lógica `activo`), variantes (color/talle/stock/precios), ventas y detalle_ventas.
+// Catálogo real de SC Indumentaria — Estructura lista para migrar a PostgreSQL (Supabase).
+// Todas las variantes arrancan con stock = 0 (modalidad "Disponible por pedido").
 
 export const INITIAL_CATEGORIAS = [
-  { id: 1, nombre: 'Remeras', slug: 'remeras' },
+  { id: 1, nombre: 'Pantalones', slug: 'pantalones' },
   { id: 2, nombre: 'Bermudas', slug: 'bermudas' },
-  { id: 3, nombre: 'Pantalones', slug: 'pantalones' },
+  { id: 3, nombre: 'Remeras y Chombas', slug: 'remeras-y-chombas' },
+  { id: 4, nombre: 'Abrigo', slug: 'abrigo' },
+  { id: 5, nombre: 'Accesorios', slug: 'accesorios' },
 ];
 
-function buildVariants(productoId, codigo, colors, talles, pricing, stockSeed) {
+function buildVariants(productoId, codigo, colors, talles, pricing) {
   const variantes = [];
   let seq = 1;
-  colors.forEach((c, cIdx) => {
-    talles.forEach((talle, tIdx) => {
-      const stock = stockSeed[(cIdx * talles.length + tIdx) % stockSeed.length];
+  colors.forEach((c) => {
+    talles.forEach((talle) => {
       variantes.push({
-        id: productoId * 100 + seq++,
+        id: productoId * 1000 + seq++,
         producto_id: productoId,
-        sku: `${codigo}-${c.code}-${talle}`,
+        sku: `${codigo}-${c.code}-${String(talle).replace(/\s+/g, '')}`,
         color: c.nombre,
         color_hex: c.hex,
-        talle,
+        talle: String(talle),
         imagen_url: c.imagen_url,
-        stock,
+        stock: 0,
         costo: pricing.costo,
         precio_normal: pricing.precio_normal,
         precio_mayorista: pricing.precio_mayorista,
@@ -34,222 +35,232 @@ function buildVariants(productoId, codigo, colors, talles, pricing, stockSeed) {
 export const INITIAL_PRODUCTOS = [
   {
     id: 1,
-    codigo: 'REM01',
-    nombre: 'Remera Clásica',
+    codigo: 'SC-PAN-01',
+    nombre: 'Pantalón Cargo',
     categoria_id: 1,
     descripcion:
-      'Remera de jersey 24/1 100% algodón peinado. Cuello redondo reforzado con tapacostura, ideal para uso diario o uniforme laboral.',
-    min_mayorista: 6,
+      'Pantalón cargo de uso intensivo confeccionado en gabardina de 8 oz (100% algodón) con acabado sanforizado que mantiene la forma y el color lavado tras lavado.',
+    destacados: [
+      '100% Algodón · Gabardina 8 oz',
+      '6 bolsillos con fuelle y abrojo',
+      'Costuras reforzadas (+20 atraques)',
+      'Refuerzo en entrepierna',
+      '5 pasacintos atracados',
+    ],
+    nota_precio: null,
+    min_mayorista: 5,
     activo: true,
-    created_at: '2026-11-10T10:00:00.000Z',
+    created_at: '2026-12-05T10:00:00.000Z',
+    tabla_medidas_url: '/productos/tabla-pantalon-cargo.jpeg',
     variantes: buildVariants(
       1,
-      'REM01',
+      'SCPAN',
       [
-        { nombre: 'Negro', code: 'NEG', hex: '#111827', imagen_url: '/img/rem01-negro.jpg' },
-        { nombre: 'Rojo', code: 'ROJ', hex: '#B91C1C', imagen_url: '/img/rem01-rojo.jpg' },
-        { nombre: 'Azul Marino', code: 'AZM', hex: '#1E293B', imagen_url: '/img/rem01-azul-marino.jpg' },
+        { nombre: 'Azul', code: 'AZU', hex: '#1E293B', imagen_url: '/productos/pantalon-cargo-azul.jpg' },
+        { nombre: 'Beige', code: 'BEI', hex: '#C2B299', imagen_url: '/productos/pantalon-cargo-beige.jpg' },
+        { nombre: 'Negro', code: 'NEG', hex: '#111827', imagen_url: '/productos/pantalon-cargo-negro.jpg' },
+        { nombre: 'Verde', code: 'VER', hex: '#4B553A', imagen_url: '/productos/pantalon-cargo-verde.jpg' },
+        { nombre: 'Gris', code: 'GRI', hex: '#6B7280', imagen_url: '/productos/pantalon-cargo-gris.jpg' },
       ],
-      ['S', 'M', 'L', 'XL', 'XXL'],
-      { costo: 8500, precio_normal: 18900, precio_mayorista: 14500 },
-      [12, 18, 15, 10, 6, 8, 14, 11, 7, 4, 10, 16, 12, 9, 5]
+      ['38', '40', '42', '44', '46', '48', '50', '52', '54', '56', '58', '60', '62'],
+      { costo: 27450, precio_normal: 45000, precio_mayorista: 40000 }
     ),
   },
   {
     id: 2,
-    codigo: 'CHO01',
-    nombre: 'Chomba Clásica',
-    categoria_id: 1,
+    codigo: 'SC-BER-01',
+    nombre: 'Bermuda Cargo',
+    categoria_id: 2,
     descripcion:
-      'Chomba de piqué de algodón de alto gramaje con cuello tejido y cartera de dos botones. Corte clásico, prolijo y resistente a lavados frecuentes.',
-    min_mayorista: 6,
+      'Bermuda cargo en gabardina 8 oz (100% algodón) que combina frescura y máxima resistencia. Acabado sanforizado antiencogimiento y color duradero para jornadas exigentes o uso outdoor.',
+    destacados: [
+      '100% Algodón · Gabardina 8 oz',
+      '6 bolsillos con fuelle y abrojo',
+      'Costuras reforzadas (+20 atraques)',
+      'Refuerzo en entrepierna',
+      '5 pasacintos atracados',
+    ],
+    nota_precio: null,
+    min_mayorista: 5,
     activo: true,
-    created_at: '2026-11-12T11:30:00.000Z',
+    created_at: '2026-12-05T10:05:00.000Z',
+    tabla_medidas_url: '/productos/tabla-bermuda-cargo.jpeg',
     variantes: buildVariants(
       2,
-      'CHO01',
+      'SCBER',
       [
-        { nombre: 'Azul Marino', code: 'AZM', hex: '#1E293B', imagen_url: '/img/cho01-azul-marino.jpg' },
-        { nombre: 'Rojo', code: 'ROJ', hex: '#B91C1C', imagen_url: '/img/cho01-rojo.jpg' },
+        { nombre: 'Azul', code: 'AZU', hex: '#1E293B', imagen_url: '/productos/bermuda-cargo-azul.jpg' },
+        { nombre: 'Beige', code: 'BEI', hex: '#C2B299', imagen_url: '/productos/bermuda-cargo-beige.jpg' },
+        { nombre: 'Verde', code: 'VER', hex: '#4B553A', imagen_url: '/productos/bermuda-cargo-verde.jpg' },
+        { nombre: 'Negro', code: 'NEG', hex: '#111827', imagen_url: '/productos/bermuda-cargo-negro.jpg' },
       ],
-      ['S', 'M', 'L', 'XL', 'XXL'],
-      { costo: 12500, precio_normal: 27900, precio_mayorista: 21500 },
-      [9, 14, 16, 11, 5, 7, 10, 12, 8, 3]
+      ['38', '40', '42', '44', '46', '48', '50', '52', '54', '56', '58', '60', '62', '64'],
+      { costo: 22850, precio_normal: 35000, precio_mayorista: 30000 }
     ),
   },
   {
     id: 3,
-    codigo: 'PAC12',
-    nombre: 'Pantalón Cargo de Trabajo',
+    codigo: 'SC-REM-01',
+    nombre: 'Remera Algodón Peinado 24/1',
     categoria_id: 3,
     descripcion:
-      'Pantalón cargo confeccionado en grafa reforzada de alta resistencia con triple costura, bolsillos laterales con fuelle y pasacintos anchos para jornada intensiva.',
-    min_mayorista: 6,
+      'Remera de jersey 24/1 100% algodón peinado, suave y fresca al contacto con la piel. Tejido liviano y respirable que mantiene su forma tras múltiples lavados, ideal para uso diario o uniforme.',
+    destacados: [
+      '100% Algodón Peinado',
+      'Jersey 24/1 liviano y respirable',
+      'Cuello a la base · Mangas cortas',
+      'Alta resistencia a los lavados',
+    ],
+    nota_precio: null,
+    min_mayorista: 10,
     activo: true,
-    created_at: '2026-11-15T09:15:00.000Z',
+    created_at: '2026-12-05T10:10:00.000Z',
+    tabla_medidas_url: '/productos/tabla-remera.jpeg',
     variantes: buildVariants(
       3,
-      'PAC12',
+      'SCREM',
       [
-        { nombre: 'Negro', code: 'NEG', hex: '#111827', imagen_url: '/img/pac12-negro.jpg' },
-        { nombre: 'Azul Marino', code: 'AZM', hex: '#1E293B', imagen_url: '/img/pac12-azul-marino.jpg' },
+        { nombre: 'Negro', code: 'NEG', hex: '#111827', imagen_url: '/productos/remera-algodon-negro.jpg' },
+        { nombre: 'Rojo', code: 'ROJ', hex: '#B91C1C', imagen_url: '/productos/remera-algodon-rojo.jpg' },
+        { nombre: 'Blanco', code: 'BLA', hex: '#F8FAFC', imagen_url: '/productos/remera-algodon-blanco.jpg' },
+        { nombre: 'Azul marino', code: 'AZM', hex: '#1E293B', imagen_url: '/productos/remera-algodon-azul-marino.jpg' },
       ],
-      ['40', '42', '44', '46', '48', '50'],
-      { costo: 24000, precio_normal: 49900, precio_mayorista: 39500 },
-      [8, 12, 15, 14, 9, 5, 6, 10, 13, 11, 7, 4]
+      ['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL'],
+      { costo: 8800, precio_normal: 15000, precio_mayorista: 13000 }
     ),
   },
   {
     id: 4,
-    codigo: 'BER12',
-    nombre: 'Bermuda Cargo',
-    categoria_id: 2,
+    codigo: 'SC-CHO-01',
+    nombre: 'Chomba de Piqué',
+    categoria_id: 3,
     descripcion:
-      'Bermuda cargo de gabardina resistente con bolsillos laterales con tapa y botón. Cómoda, fresca y durable para uso urbano o laboral.',
-    min_mayorista: 6,
+      'Chomba clásica en piqué 100% algodón que combina suavidad, frescura y resistencia. Cuenta con cuello de ribb a tono, puños tejidos y cartera con botones para un estilo prolijo y profesional.',
+    destacados: [
+      '100% Algodón · Tela Piqué',
+      'Cuello de ribb a tono',
+      'Puños tejidos',
+      'Cartera con botones',
+    ],
+    nota_precio: null,
+    min_mayorista: 10,
     activo: true,
-    created_at: '2026-11-18T14:20:00.000Z',
+    created_at: '2026-12-05T10:15:00.000Z',
+    tabla_medidas_url: '/productos/tabla-chomba.webp',
     variantes: buildVariants(
       4,
-      'BER12',
+      'SCCHO',
       [
-        { nombre: 'Beige', code: 'BEI', hex: '#C8B79F', imagen_url: '/img/ber12-beige.jpg' },
-        { nombre: 'Verde Oliva', code: 'VOL', hex: '#4D5D3B', imagen_url: '/img/ber12-verde-oliva.jpg' },
+        { nombre: 'Azul marino', code: 'AZM', hex: '#1E293B', imagen_url: '/productos/chomba-pique-azul-marino.jpg' },
+        { nombre: 'Gris', code: 'GRI', hex: '#9CA3AF', imagen_url: '/productos/chomba-pique-gris.jpg' },
+        { nombre: 'Blanco', code: 'BLA', hex: '#F8FAFC', imagen_url: '/productos/chomba-pique-blanco.jpg' },
+        { nombre: 'Negro', code: 'NEG', hex: '#111827', imagen_url: '/productos/chomba-pique-negro.jpg' },
+        { nombre: 'Rojo', code: 'ROJ', hex: '#B91C1C', imagen_url: '/productos/chomba-pique-rojo.jpg' },
+        { nombre: 'Verde', code: 'VER', hex: '#1F4D36', imagen_url: '/productos/chomba-pique-verde.jpg' },
       ],
-      ['40', '42', '44', '46', '48'],
-      { costo: 19500, precio_normal: 41900, precio_mayorista: 33000 },
-      [7, 11, 13, 9, 5, 6, 9, 12, 8, 4]
+      ['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL'],
+      { costo: 15400, precio_normal: 25000, precio_mayorista: 20000 }
     ),
   },
   {
     id: 5,
-    codigo: 'BER02',
-    nombre: 'Bermuda Cargo Clásica',
-    categoria_id: 2,
+    codigo: 'SC-BUZ-01',
+    nombre: 'Buzo de Frisa Invisible',
+    categoria_id: 4,
     descripcion:
-      'Bermuda cargo de corte clásico en gabardina azul marino con costuras reforzadas y bolsillos amplios. Versátil y sobria.',
-    min_mayorista: 6,
+      'Buzo abrigado confeccionado en frisa algodón y poliéster (70/30) que brinda suavidad y alta durabilidad. Mantiene su forma frente al uso intensivo y los lavados frecuentes.',
+    destacados: [
+      '70% Algodón / 30% Poliéster',
+      'Frisa invisible abrigada',
+      'Cuello a la base',
+      'Cuello y puños en morley al tono',
+    ],
+    nota_precio: null,
+    min_mayorista: 5,
     activo: true,
-    created_at: '2026-11-20T16:00:00.000Z',
+    created_at: '2026-12-05T10:20:00.000Z',
+    tabla_medidas_url: '/productos/tabla-buzo.jpeg',
     variantes: buildVariants(
       5,
-      'BER02',
+      'SCBUZ',
       [
-        { nombre: 'Azul Marino', code: 'AZM', hex: '#1E293B', imagen_url: '/img/ber02-azul-marino.jpg' },
+        { nombre: 'Verde', code: 'VER', hex: '#1F4D36', imagen_url: '/productos/buzo-frisa-verde.jpg' },
+        { nombre: 'Gris', code: 'GRI', hex: '#9CA3AF', imagen_url: '/productos/buzo-frisa-gris.jpg' },
+        { nombre: 'Blanco', code: 'BLA', hex: '#F8FAFC', imagen_url: '/productos/buzo-frisa-blanco.jpg' },
+        { nombre: 'Rojo', code: 'ROJ', hex: '#B91C1C', imagen_url: '/productos/buzo-frisa-rojo.jpg' },
+        { nombre: 'Azul marino', code: 'AZM', hex: '#1E293B', imagen_url: '/productos/buzo-frisa-azul-marino.jpg' },
       ],
-      ['40', '42', '44', '46', '48'],
-      { costo: 18000, precio_normal: 38900, precio_mayorista: 30500 },
-      [8, 12, 14, 10, 6]
+      ['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL'],
+      { costo: 17200, precio_normal: 27000, precio_mayorista: 25000 }
+    ),
+  },
+  {
+    id: 6,
+    codigo: 'SC-GOR-01',
+    nombre: 'Gorra de Gabardina',
+    categoria_id: 5,
+    descripcion:
+      'Gorra clásica confeccionada en gabardina resistente con visera curva y ajuste regulable. Ideal para trabajo al aire libre, equipos y uso diario.',
+    destacados: [
+      'Gabardina resistente',
+      'Talle único regulable',
+      'Visera curva',
+      '8 colores disponibles',
+    ],
+    nota_precio: null,
+    min_mayorista: 5,
+    activo: true,
+    created_at: '2026-12-05T10:25:00.000Z',
+    tabla_medidas_url: null,
+    variantes: buildVariants(
+      6,
+      'SCGOR',
+      [
+        { nombre: 'Blanco', code: 'BLA', hex: '#F8FAFC', imagen_url: '/productos/gorra-gabardina-blanco.jpg' },
+        { nombre: 'Naranja', code: 'NAR', hex: '#EA580C', imagen_url: '/productos/gorra-gabardina-naranja.jpg' },
+        { nombre: 'Negro', code: 'NEG', hex: '#111827', imagen_url: '/productos/gorra-gabardina-negro.jpg' },
+        { nombre: 'Azul Francia', code: 'AZF', hex: '#1D4ED8', imagen_url: '/productos/gorra-gabardina-azul-francia.jpg' },
+        { nombre: 'Verde lima', code: 'VLI', hex: '#65A30D', imagen_url: '/productos/gorra-gabardina-verde-lima.jpg' },
+        { nombre: 'Verde oscuro', code: 'VOS', hex: '#14532D', imagen_url: '/productos/gorra-gabardina-verde-oscuro.jpg' },
+        { nombre: 'Beige', code: 'BEI', hex: '#C2B299', imagen_url: '/productos/gorra-gabardina-beige.jpg' },
+        { nombre: 'Rojo', code: 'ROJ', hex: '#B91C1C', imagen_url: '/productos/gorra-gabardina-rojo.jpg' },
+      ],
+      ['Talle único'],
+      { costo: 2720, precio_normal: 5000, precio_mayorista: 4000 }
+    ),
+  },
+  {
+    id: 7,
+    codigo: 'SC-GUA-01',
+    nombre: 'Guante Nitrilo Negro Descartable (Caja x 100 u.)',
+    categoria_id: 5,
+    descripcion:
+      'Guantes descartables de nitrilo negro de alta resistencia y excelente agarre. Presentación en caja dispensadora por 100 unidades, ideales para talleres, mecánica, gastronomía e higiene.',
+    destacados: [
+      'Caja x 100 unidades',
+      'Nitrilo negro resistente',
+      'Descartable · Buen agarre',
+      'Talle único',
+    ],
+    nota_precio: 'Precio por caja de 100 unidades',
+    min_mayorista: 0,
+    activo: true,
+    created_at: '2026-12-05T10:30:00.000Z',
+    tabla_medidas_url: null,
+    variantes: buildVariants(
+      7,
+      'SCGUA',
+      [
+        { nombre: 'Negro', code: 'NEG', hex: '#111827', imagen_url: '/productos/guante-nitrilo-negro.jpg' },
+      ],
+      ['Talle único'],
+      { costo: 5500, precio_normal: 10000, precio_mayorista: 0 }
     ),
   },
 ];
 
-export const INITIAL_VENTAS = [
-  {
-    id: 1001,
-    fecha: '2026-12-03T15:20:00.000Z',
-    medio_pago: 'Transferencia',
-    cliente_nota: 'Pedido Taller Norte (mayorista)',
-    total: 237000,
-    costo_total: 144000,
-    ganancia_neta: 93000,
-    detalle_ventas: [
-      {
-        id: 1,
-        venta_id: 1001,
-        producto_id: 3,
-        producto_nombre: 'Pantalón Cargo de Trabajo',
-        variante_id: 303,
-        color: 'Negro',
-        talle: '44',
-        cantidad: 6,
-        tipo_precio: 'Mayorista',
-        precio_unitario: 39500,
-        costo_unitario: 24000,
-        subtotal: 237000,
-      },
-    ],
-  },
-  {
-    id: 1002,
-    fecha: '2026-12-04T11:05:00.000Z',
-    medio_pago: 'Efectivo',
-    cliente_nota: 'Venta mostrador',
-    total: 88700,
-    costo_total: 40500,
-    ganancia_neta: 48200,
-    detalle_ventas: [
-      {
-        id: 2,
-        venta_id: 1002,
-        producto_id: 1,
-        producto_nombre: 'Remera Clásica',
-        variante_id: 102,
-        color: 'Negro',
-        talle: 'M',
-        cantidad: 1,
-        tipo_precio: 'Normal',
-        precio_unitario: 18900,
-        costo_unitario: 8500,
-        subtotal: 18900,
-      },
-      {
-        id: 3,
-        venta_id: 1002,
-        producto_id: 2,
-        producto_nombre: 'Chomba Clásica',
-        variante_id: 203,
-        color: 'Azul Marino',
-        talle: 'L',
-        cantidad: 1,
-        tipo_precio: 'Normal',
-        precio_unitario: 27900,
-        costo_unitario: 12500,
-        subtotal: 27900,
-      },
-      {
-        id: 4,
-        venta_id: 1002,
-        producto_id: 4,
-        producto_nombre: 'Bermuda Cargo',
-        variante_id: 403,
-        color: 'Beige',
-        talle: '44',
-        cantidad: 1,
-        tipo_precio: 'Normal',
-        precio_unitario: 41900,
-        costo_unitario: 19500,
-        subtotal: 41900,
-      },
-    ],
-  },
-];
+export const INITIAL_VENTAS = [];
 
-export const INITIAL_MOVIMIENTOS_STOCK = [
-  {
-    id: 5002,
-    fecha: '2026-12-04T11:05:00.000Z',
-    producto_id: 1,
-    producto_nombre: 'Remera Clásica',
-    variante_id: 102,
-    color: 'Negro',
-    talle: 'M',
-    tipo: 'Venta',
-    diferencia: -1,
-    stock_anterior: 19,
-    stock_nuevo: 18,
-  },
-  {
-    id: 5001,
-    fecha: '2026-12-03T15:20:00.000Z',
-    producto_id: 3,
-    producto_nombre: 'Pantalón Cargo de Trabajo',
-    variante_id: 303,
-    color: 'Negro',
-    talle: '44',
-    tipo: 'Venta',
-    diferencia: -6,
-    stock_anterior: 21,
-    stock_nuevo: 15,
-  },
-];
+export const INITIAL_MOVIMIENTOS_STOCK = [];
+
+export const INITIAL_PEDIDOS_PROVEEDOR = [];

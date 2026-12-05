@@ -16,27 +16,26 @@ import { formatARS } from '../../utils/format';
 import { getTotalStock, getProductColors } from '../../utils/productHelpers';
 
 const IMAGE_PRESETS = [
-  { label: 'Remera Negra', url: '/img/rem01-negro.jpg' },
-  { label: 'Remera Roja', url: '/img/rem01-rojo.jpg' },
-  { label: 'Remera Azul Marino', url: '/img/rem01-azul-marino.jpg' },
-  { label: 'Chomba Azul Marino', url: '/img/cho01-azul-marino.jpg' },
-  { label: 'Chomba Roja', url: '/img/cho01-rojo.jpg' },
-  { label: 'Pantalón Cargo Negro', url: '/img/pac12-negro.jpg' },
-  { label: 'Pantalón Cargo Azul Marino', url: '/img/pac12-azul-marino.jpg' },
-  { label: 'Bermuda Cargo Beige', url: '/img/ber12-beige.jpg' },
-  { label: 'Bermuda Cargo Verde Oliva', url: '/img/ber12-verde-oliva.jpg' },
-  { label: 'Bermuda Clásica Azul Marino', url: '/img/ber02-azul-marino.jpg' },
+  { label: 'Pantalón Cargo Azul', url: '/productos/pantalon-cargo-azul.jpg' },
+  { label: 'Pantalón Cargo Negro', url: '/productos/pantalon-cargo-negro.jpg' },
+  { label: 'Bermuda Cargo Azul', url: '/productos/bermuda-cargo-azul.jpg' },
+  { label: 'Bermuda Cargo Beige', url: '/productos/bermuda-cargo-beige.jpg' },
+  { label: 'Remera Algodón Negro', url: '/productos/remera-algodon-negro.jpg' },
+  { label: 'Chomba Piqué Azul Marino', url: '/productos/chomba-pique-azul-marino.jpg' },
+  { label: 'Buzo Frisa Verde', url: '/productos/buzo-frisa-verde.jpg' },
+  { label: 'Gorra Gabardina Negro', url: '/productos/gorra-gabardina-negro.jpg' },
+  { label: 'Guante Nitrilo Negro', url: '/productos/guante-nitrilo-negro.jpg' },
 ];
 
 const EMPTY_VARIANT = {
   color: 'Negro',
   color_hex: '#111827',
   talle: 'M',
-  stock: 10,
+  stock: 0,
   costo: 10000,
   precio_normal: 22000,
   precio_mayorista: 17000,
-  imagen_url: '/img/rem01-negro.jpg',
+  imagen_url: '/productos/remera-algodon-negro.jpg',
 };
 
 export default function ProductsStockTab() {
