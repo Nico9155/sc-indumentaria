@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   backup:
-    name: Generar respaldo pg_dump comprimido
+    name: Generar respaldo pg_dump cifrado (AES-256)
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -19,11 +19,12 @@ jobs:
       - name: Instalar PostgreSQL Client 17 (compatible con Supabase PG 15/16/17)
         run: |
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y postgresql-client-17
+          sudo apt-get install -y postgresql-client-17 gnupg
 
-      - name: Ejecutar pg_dump sobre esquema public (vía Session Pooler IPv4)
+      - name: Ejecutar pg_dump y cifrar con AES-256 (GPG)
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
         run: |
           set -euo pipefail
 
@@ -32,10 +33,16 @@ jobs:
             exit 1
           fi
 
-          TIMESTAMP=$(TZ=America/Argentina/Buenos_Aires date +"%Y-%m-%d_%H-%M")
-          FILENAME="sc_indumentaria_backup_${TIMESTAMP}.sql.gz"
+          if [ -z "${BACKUP_PASSPHRASE:-}" ]; then
+            echo "Error: Falta configurar el secret BACKUP_PASSPHRASE en GitHub Actions (necesario para cifrar el backup en repositorios públicos)."
+            exit 1
+          fi
 
-          echo "Generando backup $FILENAME..."
+          TIMESTAMP=$(TZ=America/Argentina/Buenos_Aires date +"%Y-%m-%d_%H-%M")
+          RAW_GZ="sc_indumentaria_backup_${TIMESTAMP}.sql.gz"
+          ENCRYPTED_FILE="${RAW_GZ}.gpg"
+
+          echo "Generando backup comprimido y cifrado $ENCRYPTED_FILE..."
           PGSSLMODE=require /usr/lib/postgresql/17/bin/pg_dump \
             --dbname="$DATABASE_URL" \
             --schema=public \
@@ -43,19 +50,26 @@ jobs:
             --no-privileges \
             --clean \
             --if-exists \
-            | gzip -9 > "$FILENAME"
+            | gzip -9 > "$RAW_GZ"
 
-          # Verificar que el archivo comprimido no esté vacío
-          FILESIZE=$(stat -c%s "$FILENAME")
+          # Cifrado simétrico AES-256 para que el artifact sea seguro aunque el repo sea público.
+          # Para desencriptar localmente: gpg --decrypt archivo.sql.gz.gpg > archivo.sql.gz
+          gpg --batch --yes --passphrase "$BACKUP_PASSPHRASE" \
+            --symmetric --cipher-algo AES256 \
+            --output "$ENCRYPTED_FILE" "$RAW_GZ"
+
+          rm -f "$RAW_GZ"
+
+          FILESIZE=$(stat -c%s "$ENCRYPTED_FILE")
           if [ "$FILESIZE" -lt 100 ]; then
             echo "Error: El archivo de backup generado es demasiado pequeño ($FILESIZE bytes)."
             exit 1
           fi
 
-          echo "Backup completado con éxito ($FILESIZE bytes)."
-          echo "BACKUP_FILE=$FILENAME" >> "$GITHUB_ENV"
+          echo "Backup cifrado completado con éxito ($FILESIZE bytes)."
+          echo "BACKUP_FILE=$ENCRYPTED_FILE" >> "$GITHUB_ENV"
 
-      - name: Guardar respaldo como Artifact privado de GitHub (90 días)
+      - name: Guardar respaldo cifrado como Artifact de GitHub (90 días)
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.BACKUP_FILE }}
