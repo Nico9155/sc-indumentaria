@@ -7,6 +7,7 @@ import {
   toggleClientDeliveryInTanda,
   removeSingleItemFromTanda,
   removeClientFromTanda,
+  impactOwnStockFromTanda,
 } from '../services/pedidos.service.js';
 
 export async function getAllTandas(_req, res) {
@@ -74,5 +75,13 @@ export async function deleteClientOrder(req, res) {
   res.json({
     status: 'ok',
     tanda,
+  });
+}
+
+export async function postImpactOwnStock(req, res) {
+  const result = await impactOwnStockFromTanda(req.params.id, req.user.id);
+  res.json({
+    status: 'ok',
+    ...result,
   });
 }

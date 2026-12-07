@@ -8,6 +8,7 @@ import {
   patchClientDelivery,
   deleteClientItem,
   deleteClientOrder,
+  postImpactOwnStock,
 } from '../controllers/pedidos.controller.js';
 import { requireAuth } from '../middlewares/auth.middleware.js';
 
@@ -242,5 +243,29 @@ router.delete('/:id/clientes', requireAuth, deleteClientOrder);
  *         description: Ítem eliminado de la tanda
  */
 router.delete('/:id/items/:itemId', requireAuth, deleteClientItem);
+
+/**
+ * @openapi
+ * /api/pedidos/{id}/impactar-stock:
+ *   post:
+ *     tags:
+ *       - Tandas y Pedidos
+ *     summary: Sumar mercadería recibida de Stock Propio al inventario real
+ *     description: Operación atómica e idempotente (no permite duplicarse). Suma todas las unidades de STOCK PROPIO de una tanda RECIBIDA al stock real y audita los movimientos ENTRADA.
+ *     security:
+ *       - BearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     responses:
+ *       200:
+ *         description: Stock impactado y movimientos registrados
+ *       409:
+ *         description: La tanda aún no está Recibida o ya fue ingresada al stock anteriormente
+ */
+router.post('/:id/impactar-stock', requireAuth, postImpactOwnStock);
 
 export default router;

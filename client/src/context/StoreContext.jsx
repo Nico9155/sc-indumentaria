@@ -391,6 +391,27 @@ export function StoreProvider({ children }) {
     [replaceTandaInState]
   );
 
+  const impactTandaStock = useCallback(
+    async (tandaId) => {
+      const res = await apiRequest(`/api/pedidos/${tandaId}/impactar-stock`, {
+        method: 'POST',
+        auth: true,
+      });
+
+      replaceTandaInState(res.tanda);
+
+      const [adminCatProd, movRes] = await Promise.all([
+        apiRequest('/api/productos/admin', { auth: true }),
+        apiRequest('/api/inventario/movimientos', { auth: true }),
+      ]);
+      setProductos(adminCatProd.productos || []);
+      setMovimientosStock(movRes.movimientos || []);
+
+      return res;
+    },
+    [replaceTandaInState]
+  );
+
   return (
     <StoreContext.Provider
       value={{
@@ -423,6 +444,7 @@ export function StoreProvider({ children }) {
         toggleClientDelivered,
         removeClientItemFromTanda,
         removeClientOrderFromTanda,
+        impactTandaStock,
       }}
     >
       {children}

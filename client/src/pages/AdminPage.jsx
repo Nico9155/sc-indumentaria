@@ -51,17 +51,17 @@ export default function AdminPage() {
   return (
     <div className="flex min-h-screen flex-col bg-[#F5F5F5] text-[#111827]">
       {/* Header Admin */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-[#1E293B] text-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-[#081221] text-white">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
           <div className="flex items-center gap-3">
-            <div>
-              <span className="block text-sm font-extrabold tracking-[0.14em] sm:text-base">
-                SC INDUMENTARIA
-              </span>
-              <span className="block text-[10px] font-medium uppercase tracking-wider text-slate-300">
-                Panel de Gestión · {adminUser.nombre} ({adminUser.email})
-              </span>
-            </div>
+            <img
+              src="/logo.jpeg"
+              alt="SC Indumentaria"
+              className="h-10 w-40 object-cover object-center sm:h-11 sm:w-44"
+            />
+            <span className="hidden border-l border-slate-700 pl-3 text-[11px] font-medium uppercase tracking-wider text-slate-300 md:inline">
+              Gestión · {adminUser.nombre}
+            </span>
           </div>
 
           <div className="flex items-center gap-2">

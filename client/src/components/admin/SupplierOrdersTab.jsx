@@ -14,6 +14,8 @@ import {
   History,
   X,
   UserPlus,
+  Store,
+  PackagePlus,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatARS, formatDateTime } from '../../utils/format';
@@ -23,6 +25,8 @@ import {
   groupTandaItemsForSupplier,
   buildSupplierWhatsAppText,
 } from '../../services/tandasService';
+
+const OWN_STOCK_LABEL = 'STOCK PROPIO';
 
 export default function SupplierOrdersTab() {
   const {
@@ -37,6 +41,7 @@ export default function SupplierOrdersTab() {
     toggleClientDelivered,
     removeClientItemFromTanda,
     removeClientOrderFromTanda,
+    impactTandaStock,
   } = useStore();
 
   const activeProducts = useMemo(
@@ -44,13 +49,11 @@ export default function SupplierOrdersTab() {
     [productos]
   );
 
-  // Tanda abierta actual (si existe)
   const openTanda = useMemo(
     () => tandas.find((t) => t.estado === 'Abierta' && !t.archivada) || null,
     [tandas]
   );
 
-  // Tanda seleccionada para ver/operar
   const [selectedTandaId, setSelectedTandaId] = useState(() => {
     const firstActive =
       tandas.find((t) => t.estado === 'Abierta' && !t.archivada) ||
@@ -59,7 +62,6 @@ export default function SupplierOrdersTab() {
     return firstActive?.id || null;
   });
 
-  // Mantener selección válida si cambian las tandas
   useEffect(() => {
     if (selectedTandaId && tandas.some((t) => t.id === selectedTandaId)) {
       return;
@@ -77,19 +79,17 @@ export default function SupplierOrdersTab() {
     [tandas, selectedTandaId]
   );
 
-  // Sub-pestaña interna de la tanda: 'proveedor' | 'clientes'
   const [innerTab, setInnerTab] = useState('proveedor');
-
-  // Edición de nombre de tanda
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
-
-  // Copiado al portapapeles
   const [copied, setCopied] = useState(false);
 
-  // --- Estado del formulario de carga rápida por cliente ---
+  // Modo de destino: 'stock_propio' (por defecto) | 'cliente'
+  const [destinoMode, setDestinoMode] = useState('stock_propio');
   const clientInputRef = useRef(null);
   const [clienteNombre, setClienteNombre] = useState('');
+
+  // Selector de producto y curva múltiple (colores y talles)
   const [selectedProdId, setSelectedProdId] = useState(
     activeProducts[0]?.id || ''
   );
@@ -106,44 +106,102 @@ export default function SupplierOrdersTab() {
     [selectedProduct]
   );
 
-  const [selectedColorName, setSelectedColorName] = useState('');
-  const activeColor =
-    colors.find((c) => c.color === selectedColorName) || colors[0];
+  // Todos los talles únicos del producto manteniendo su orden natural
+  const productSizes = useMemo(() => {
+    if (!selectedProduct) return [];
+    const seen = new Set();
+    const list = [];
+    for (const v of selectedProduct.variantes) {
+      if (!seen.has(v.talle)) {
+        seen.add(v.talle);
+        list.push(v.talle);
+      }
+    }
+    return list;
+  }, [selectedProduct]);
 
-  const [selectedVariantId, setSelectedVariantId] = useState('');
-  const activeVariant =
-    activeColor?.variantes.find((v) => v.id === Number(selectedVariantId)) ||
-    activeColor?.variantes[0];
-
+  const [selectedColors, setSelectedColors] = useState([]);
+  const [selectedSizes, setSelectedSizes] = useState([]);
   const [cantidad, setCantidad] = useState(1);
   const [draftItems, setDraftItems] = useState([]);
   const [formFeedback, setFormFeedback] = useState('');
   const [actionError, setActionError] = useState('');
+  const [actionSuccess, setActionSuccess] = useState('');
   const [busyAction, setBusyAction] = useState(false);
+  const [confirmImpactId, setConfirmImpactId] = useState(null);
 
+  // Al cambiar de producto, dejar preseleccionado el primer color y primer talle
   useEffect(() => {
-    if (colors.length > 0 && !colors.some((c) => c.color === selectedColorName)) {
-      setSelectedColorName(colors[0].color);
+    if (colors.length > 0) {
+      setSelectedColors([colors[0].color]);
+    } else {
+      setSelectedColors([]);
     }
-  }, [colors, selectedColorName]);
-
-  useEffect(() => {
-    if (activeColor?.variantes.length > 0) {
-      const exists = activeColor.variantes.some(
-        (v) => v.id === Number(selectedVariantId)
-      );
-      if (!exists) {
-        setSelectedVariantId(activeColor.variantes[0].id);
-      }
+    if (productSizes.length > 0) {
+      setSelectedSizes([productSizes[0]]);
+    } else {
+      setSelectedSizes([]);
     }
-  }, [activeColor, selectedVariantId]);
+  }, [selectedProduct?.id]);
 
-  // Limpiar edición de nombre al cambiar de tanda
   useEffect(() => {
     setEditingName(false);
     setFormFeedback('');
     setActionError('');
+    setActionSuccess('');
+    setConfirmImpactId(null);
   }, [selectedTandaId]);
+
+  const toggleColorSelection = (colorName) => {
+    setSelectedColors((prev) =>
+      prev.includes(colorName)
+        ? prev.filter((c) => c !== colorName)
+        : [...prev, colorName]
+    );
+  };
+
+  const toggleAllColors = () => {
+    if (selectedColors.length === colors.length) {
+      setSelectedColors([]);
+    } else {
+      setSelectedColors(colors.map((c) => c.color));
+    }
+  };
+
+  const toggleSizeSelection = (talle) => {
+    setSelectedSizes((prev) =>
+      prev.includes(talle)
+        ? prev.filter((t) => t !== talle)
+        : [...prev, talle]
+    );
+  };
+
+  const toggleAllSizes = () => {
+    if (selectedSizes.length === productSizes.length) {
+      setSelectedSizes([]);
+    } else {
+      setSelectedSizes([...productSizes]);
+    }
+  };
+
+  // Variantes exactas que coinciden con los colores y talles marcados
+  const matchingCurveVariants = useMemo(() => {
+    if (!selectedProduct || selectedColors.length === 0 || selectedSizes.length === 0) {
+      return [];
+    }
+    const colorSet = new Set(selectedColors);
+    const sizeSet = new Set(selectedSizes);
+    return selectedProduct.variantes.filter(
+      (v) => colorSet.has(v.color) && sizeSet.has(v.talle)
+    );
+  }, [selectedProduct, selectedColors, selectedSizes]);
+
+  const unitQty = Math.max(1, Math.trunc(Number(cantidad) || 1));
+  const curveTotalUnits = matchingCurveVariants.length * unitQty;
+  const curveTotalCost = matchingCurveVariants.reduce(
+    (sum, v) => sum + (v.costo || 0) * unitQty,
+    0
+  );
 
   const runTandaAction = async (fn) => {
     setActionError('');
@@ -151,7 +209,9 @@ export default function SupplierOrdersTab() {
     try {
       return await fn();
     } catch (err) {
-      setActionError(err.message || 'No se pudo completar la operación en la tanda.');
+      setActionError(
+        err.message || 'No se pudo completar la operación en la tanda.'
+      );
       return null;
     } finally {
       setBusyAction(false);
@@ -179,37 +239,34 @@ export default function SupplierOrdersTab() {
     setEditingName(false);
   };
 
-  const handleAddDraftItem = (e) => {
+  const handleAddCurveToDraft = (e) => {
     e.preventDefault();
-    if (!selectedProduct || !activeVariant) return;
-    const qty = Math.max(1, Number(cantidad) || 1);
+    if (!selectedProduct || matchingCurveVariants.length === 0) return;
     setFormFeedback('');
 
     setDraftItems((prev) => {
-      const sameIdx = prev.findIndex(
-        (it) =>
-          it.productoId === selectedProduct.id &&
-          it.color === activeVariant.color &&
-          it.talle === activeVariant.talle
-      );
-      if (sameIdx !== -1) {
-        return prev.map((it, idx) =>
-          idx === sameIdx ? { ...it, cantidad: it.cantidad + qty } : it
-        );
+      const next = [...prev];
+      for (const v of matchingCurveVariants) {
+        const sameIdx = next.findIndex((it) => it.varianteId === v.id);
+        if (sameIdx !== -1) {
+          next[sameIdx] = {
+            ...next[sameIdx],
+            cantidad: next[sameIdx].cantidad + unitQty,
+          };
+        } else {
+          next.push({
+            uid: `${v.id}-${Date.now()}-${Math.random()}`,
+            varianteId: v.id,
+            productoId: selectedProduct.id,
+            nombreProducto: selectedProduct.nombre,
+            color: v.color,
+            talle: v.talle,
+            cantidad: unitQty,
+            costoUnitario: v.costo || 0,
+          });
+        }
       }
-      return [
-        ...prev,
-        {
-          uid: `${Date.now()}-${Math.random()}`,
-          varianteId: activeVariant.id,
-          productoId: selectedProduct.id,
-          nombreProducto: selectedProduct.nombre,
-          color: activeVariant.color,
-          talle: activeVariant.talle,
-          cantidad: qty,
-          costoUnitario: activeVariant.costo || 0,
-        },
-      ];
+      return next;
     });
     setCantidad(1);
   };
@@ -218,31 +275,79 @@ export default function SupplierOrdersTab() {
     setDraftItems((prev) => prev.filter((it) => it.uid !== uid));
   };
 
+  const handleClearDraft = () => {
+    setDraftItems([]);
+  };
+
+  const targetDestinationName =
+    destinoMode === 'stock_propio' ? OWN_STOCK_LABEL : clienteNombre.trim();
+
   const handleSaveClientOrder = async () => {
     if (!selectedTanda || selectedTanda.estado !== 'Abierta' || busyAction) return;
-    const cleanName = clienteNombre.trim();
-    if (!cleanName || draftItems.length === 0) return;
+    if (!targetDestinationName || draftItems.length === 0) return;
+
+    const savedUnits = draftItems.reduce((s, it) => s + it.cantidad, 0);
+    const labelShown =
+      destinoMode === 'stock_propio'
+        ? 'Stock Propio (Local)'
+        : targetDestinationName;
 
     const ok = await runTandaAction(async () => {
-      await saveClientOrderInTanda(selectedTanda.id, cleanName, draftItems);
+      await saveClientOrderInTanda(
+        selectedTanda.id,
+        targetDestinationName,
+        draftItems
+      );
       return true;
     });
+
     if (ok) {
-      setFormFeedback(`Pedido guardado para ${cleanName}.`);
-      setClienteNombre('');
+      setFormFeedback(
+        `Se guardaron ${savedUnits} u. en la tanda para ${labelShown}.`
+      );
+      if (destinoMode === 'cliente') {
+        setClienteNombre('');
+      }
       setDraftItems([]);
       setCantidad(1);
     }
   };
 
-  const handlePrefillClient = (name) => {
-    setClienteNombre(name);
+  const handlePrefillClient = (pc) => {
+    if (pc.esStockPropio) {
+      setDestinoMode('stock_propio');
+    } else {
+      setDestinoMode('cliente');
+      setClienteNombre(pc.cliente);
+      setTimeout(() => clientInputRef.current?.focus(), 50);
+    }
     setFormFeedback('');
-    clientInputRef.current?.focus();
-    clientInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    window.scrollTo({ top: 180, behavior: 'smooth' });
   };
 
-  // Cálculos de la tanda seleccionada (SOLO cantidades y costo al proveedor)
+  const handleImpactOwnStock = async () => {
+    if (!selectedTanda || busyAction) return;
+    if (confirmImpactId !== selectedTanda.id) {
+      setConfirmImpactId(selectedTanda.id);
+      setTimeout(() => {
+        setConfirmImpactId((prev) =>
+          prev === selectedTanda.id ? null : prev
+        );
+      }, 4500);
+      return;
+    }
+
+    setConfirmImpactId(null);
+    setActionSuccess('');
+    const res = await runTandaAction(() => impactTandaStock(selectedTanda.id));
+    if (res) {
+      setActionSuccess(
+        `¡Listo! Se sumaron ${res.unidadesIngresadas} unidades (${res.variantesActualizadas} variantes) de Stock Propio al inventario real y se auditó la ENTRADA.`
+      );
+    }
+  };
+
+  // Cálculos de la tanda seleccionada
   const groupedItems = useMemo(
     () => groupTandaItemsForSupplier(selectedTanda),
     [selectedTanda]
@@ -257,6 +362,18 @@ export default function SupplierOrdersTab() {
     () => groupedItems.reduce((sum, it) => sum + it.subtotalCosto, 0),
     [groupedItems]
   );
+
+  const ownStockUnitsInTanda = useMemo(() => {
+    if (!selectedTanda) return 0;
+    const ownGroup = selectedTanda.pedidosClientes.find((pc) => pc.esStockPropio);
+    if (!ownGroup) return 0;
+    return ownGroup.items.reduce((sum, it) => sum + it.cantidad, 0);
+  }, [selectedTanda]);
+
+  const externalClientsInTanda = useMemo(() => {
+    if (!selectedTanda) return [];
+    return selectedTanda.pedidosClientes.filter((pc) => !pc.esStockPropio);
+  }, [selectedTanda]);
 
   const deliveredCount = useMemo(() => {
     if (!selectedTanda) return 0;
@@ -310,8 +427,8 @@ export default function SupplierOrdersTab() {
             Pedidos al Proveedor (por Tandas)
           </h2>
           <p className="text-xs text-slate-500">
-            Agrupá encargos de clientes en tandas para pasar un solo pedido al
-            proveedor y controlar el costo total y las entregas.
+            Armá pedidos por curva para Stock Propio o encargos de clientes, copiá
+            la lista para WhatsApp y al recibir la caja impactalo directo en Stock.
           </p>
         </div>
 
@@ -334,6 +451,22 @@ export default function SupplierOrdersTab() {
         </div>
       )}
 
+      {actionSuccess && (
+        <div className="flex items-center justify-between gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            {actionSuccess}
+          </span>
+          <button
+            type="button"
+            onClick={() => setActionSuccess('')}
+            className="text-emerald-600 hover:text-emerald-900"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
       {/* Estado vacío si todavía no existe ninguna tanda */}
       {!selectedTanda ? (
         <div className="rounded-lg border border-dashed border-slate-300 bg-white py-14 text-center">
@@ -342,8 +475,8 @@ export default function SupplierOrdersTab() {
             Todavía no creaste ninguna tanda de pedido
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Creá tu primera tanda abierta para empezar a cargar pedidos de
-            clientes y armar la lista para el proveedor.
+            Creá tu primera tanda abierta para cargar curvas de Stock Propio o
+            pedidos de clientes y armar la lista para el proveedor.
           </p>
           <button
             type="button"
@@ -416,20 +549,26 @@ export default function SupplierOrdersTab() {
                       Archivada
                     </span>
                   )}
+
+                  {selectedTanda.stockImpactado && (
+                    <span className="inline-flex items-center gap-1 rounded-sm border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700">
+                      <CheckCircle2 className="h-3 w-3" />
+                      Stock ingresado
+                    </span>
+                  )}
                 </div>
 
                 <p className="text-xs text-slate-500">
                   Creada el {formatDateTime(selectedTanda.fechaCreacion)} ·{' '}
                   <strong className="text-[#111827]">
-                    {selectedTanda.pedidosClientes.length}
-                  </strong>{' '}
-                  {selectedTanda.pedidosClientes.length === 1
-                    ? 'cliente'
-                    : 'clientes'}{' '}
-                  ·{' '}
-                  <strong className="text-[#111827]">
-                    {totalUnidadesTanda} u.
-                  </strong>{' '}
+                    {totalUnidadesTanda} u. totales
+                  </strong>
+                  {ownStockUnitsInTanda > 0 && (
+                    <>
+                      {' '}
+                      ({ownStockUnitsInTanda} u. Stock Propio)
+                    </>
+                  )}{' '}
                   · Costo proveedor:{' '}
                   <strong className="text-[#1E293B]">
                     {formatARS(totalCostoTanda)}
@@ -437,7 +576,7 @@ export default function SupplierOrdersTab() {
                 </p>
               </div>
 
-              {/* Controles de estado de la tanda */}
+              {/* Controles de estado + Ingresar a Stock + Archivar */}
               <div className="flex flex-wrap items-center gap-2">
                 <div className="inline-flex rounded-md border border-slate-200 bg-[#F5F5F5] p-1">
                   {TANDA_ESTADOS.map((est) => {
@@ -464,6 +603,27 @@ export default function SupplierOrdersTab() {
                   })}
                 </div>
 
+                {/* Botón Ingresar Stock Propio cuando la tanda está Recibida */}
+                {selectedTanda.estado === 'Recibida' &&
+                  ownStockUnitsInTanda > 0 &&
+                  !selectedTanda.stockImpactado && (
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={handleImpactOwnStock}
+                      className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-bold text-white shadow-xs transition disabled:opacity-60 ${
+                        confirmImpactId === selectedTanda.id
+                          ? 'bg-amber-600 hover:bg-amber-700'
+                          : 'bg-emerald-600 hover:bg-emerald-700'
+                      }`}
+                    >
+                      <PackagePlus className="h-4 w-4" />
+                      {confirmImpactId === selectedTanda.id
+                        ? `Confirmar ingreso (+${ownStockUnitsInTanda} u.)`
+                        : `Sumar Stock Propio (+${ownStockUnitsInTanda} u.)`}
+                    </button>
+                  )}
+
                 {selectedTanda.estado === 'Recibida' &&
                   !selectedTanda.archivada && (
                     <button
@@ -482,13 +642,13 @@ export default function SupplierOrdersTab() {
             </div>
           </div>
 
-          {/* Carga rápida por cliente (solo cuando la tanda está Abierta) */}
+          {/* Constructor de Curvas y Pedidos (solo cuando la tanda está Abierta) */}
           {isTandaEditable && (
             <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                 <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
-                  <UserPlus className="h-4 w-4 text-[#1E293B]" />
-                  Carga Rápida de Pedido por Cliente
+                  <PackagePlus className="h-4 w-4 text-[#1E293B]" />
+                  Cargar Prendas / Curva Rápida a la Tanda
                 </h4>
                 {formFeedback && (
                   <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
@@ -499,155 +659,244 @@ export default function SupplierOrdersTab() {
               </div>
 
               <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-                {/* Izquierda: cliente + selector de prenda */}
+                {/* Izquierda: Destino + Selector múltiple de colores y talles */}
                 <form
-                  onSubmit={handleAddDraftItem}
-                  className="space-y-3 lg:col-span-7"
+                  onSubmit={handleAddCurveToDraft}
+                  className="space-y-4 lg:col-span-7"
                 >
+                  {/* 1. Destino del pedido */}
                   <div>
                     <label className="block text-xs font-semibold text-slate-700">
-                      1. Nombre del cliente *
+                      1. ¿Para quién es esta mercadería?
                     </label>
-                    <input
-                      ref={clientInputRef}
-                      type="text"
-                      list="clientes-tanda-list"
-                      value={clienteNombre}
-                      onChange={(e) => setClienteNombre(e.target.value)}
-                      placeholder="Ej. Juan Pérez / Taller San Martín"
-                      className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-[#111827] focus:border-[#1E293B] focus:outline-none"
-                    />
-                    <datalist id="clientes-tanda-list">
-                      {selectedTanda.pedidosClientes.map((pc) => (
-                        <option key={pc.id} value={pc.cliente} />
-                      ))}
-                    </datalist>
-
-                    {selectedTanda.pedidosClientes.length > 0 && (
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] text-slate-400">
-                          Sumar a existente:
-                        </span>
-                        {selectedTanda.pedidosClientes.map((pc) => (
-                          <button
-                            key={pc.id}
-                            type="button"
-                            onClick={() => setClienteNombre(pc.cliente)}
-                            className="rounded bg-[#F5F5F5] px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-200"
-                          >
-                            {pc.cliente}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2">
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-semibold text-slate-700">
-                        2. Producto (costo automático)
-                      </label>
-                      <select
-                        value={selectedProduct?.id || ''}
-                        onChange={(e) =>
-                          setSelectedProdId(Number(e.target.value))
-                        }
-                        className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#1E293B] focus:outline-none"
+                    <div className="mt-1.5 grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDestinoMode('stock_propio')}
+                        className={`flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-xs font-bold transition ${
+                          destinoMode === 'stock_propio'
+                            ? 'border-[#1E293B] bg-[#1E293B] text-white'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
                       >
-                        {activeProducts.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.nombre} — Costo:{' '}
-                            {formatARS(p.variantes[0]?.costo || 0)}
-                          </option>
-                        ))}
-                      </select>
+                        <Store className="h-4 w-4 shrink-0" />
+                        Stock Propio (Local)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDestinoMode('cliente')}
+                        className={`flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-xs font-bold transition ${
+                          destinoMode === 'cliente'
+                            ? 'border-[#1E293B] bg-[#1E293B] text-white'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <UserPlus className="h-4 w-4 shrink-0" />
+                        Encargo de Cliente
+                      </button>
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">
-                        Color
-                      </label>
-                      <select
-                        value={activeColor?.color || ''}
-                        onChange={(e) => setSelectedColorName(e.target.value)}
-                        className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#1E293B] focus:outline-none"
-                      >
-                        {colors.map((c) => (
-                          <option key={c.color} value={c.color}>
-                            {c.color}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Talle
-                        </label>
-                        <select
-                          value={activeVariant?.id || ''}
-                          onChange={(e) =>
-                            setSelectedVariantId(Number(e.target.value))
-                          }
-                          className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm text-[#111827] focus:border-[#1E293B] focus:outline-none"
-                        >
-                          {activeColor?.variantes.map((v) => (
-                            <option key={v.id} value={v.id}>
-                              {v.talle}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Cantidad
-                        </label>
+                    {destinoMode === 'cliente' && (
+                      <div className="mt-2.5">
                         <input
-                          type="number"
-                          min="1"
-                          required
-                          value={cantidad}
-                          onChange={(e) => setCantidad(e.target.value)}
-                          className="mt-1 w-full rounded-md border border-slate-300 px-2.5 py-2 text-sm font-bold text-[#111827] focus:border-[#1E293B] focus:outline-none"
+                          ref={clientInputRef}
+                          type="text"
+                          list="clientes-tanda-list"
+                          value={clienteNombre}
+                          onChange={(e) => setClienteNombre(e.target.value)}
+                          placeholder="Nombre del cliente (ej. Juan Pérez / Taller San Martín)"
+                          className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-[#111827] focus:border-[#1E293B] focus:outline-none"
                         />
+                        <datalist id="clientes-tanda-list">
+                          {externalClientsInTanda.map((pc) => (
+                            <option key={pc.id} value={pc.cliente} />
+                          ))}
+                        </datalist>
+
+                        {externalClientsInTanda.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] text-slate-400">
+                              Sumar a existente:
+                            </span>
+                            {externalClientsInTanda.map((pc) => (
+                              <button
+                                key={pc.id}
+                                type="button"
+                                onClick={() => setClienteNombre(pc.cliente)}
+                                className="rounded bg-[#F5F5F5] px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-200"
+                              >
+                                {pc.cliente}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
+                    )}
+                  </div>
+
+                  {/* 2. Producto */}
+                  <div className="border-t border-slate-100 pt-3">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      2. Producto
+                    </label>
+                    <select
+                      value={selectedProduct?.id || ''}
+                      onChange={(e) => setSelectedProdId(Number(e.target.value))}
+                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#1E293B] focus:outline-none"
+                    >
+                      {activeProducts.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.nombre} — Costo unit.:{' '}
+                          {formatARS(p.variantes[0]?.costo || 0)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* 3. Selección múltiple de Colores */}
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-semibold text-slate-700">
+                        3. Colores ({selectedColors.length} de {colors.length})
+                      </label>
+                      <button
+                        type="button"
+                        onClick={toggleAllColors}
+                        className="text-[11px] font-bold text-[#1E293B] hover:underline"
+                      >
+                        {selectedColors.length === colors.length
+                          ? 'Desmarcar todos'
+                          : 'Seleccionar todos'}
+                      </button>
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {colors.map((c) => {
+                        const active = selectedColors.includes(c.color);
+                        return (
+                          <button
+                            key={c.color}
+                            type="button"
+                            onClick={() => toggleColorSelection(c.color)}
+                            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition ${
+                              active
+                                ? 'border-[#1E293B] bg-[#1E293B] text-white'
+                                : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'
+                            }`}
+                          >
+                            <span
+                              className="h-3 w-3 shrink-0 rounded-full border border-slate-300"
+                              style={{ backgroundColor: c.hex }}
+                            />
+                            {c.color}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
-                  <button
-                    type="submit"
-                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[#1E293B] bg-[#F5F5F5] px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#1E293B] transition hover:bg-[#1E293B] hover:text-white"
-                  >
-                    <Plus className="h-4 w-4" />
-                    Agregar prenda (
-                    {formatARS(
-                      (activeVariant?.costo || 0) *
-                        Math.max(1, Number(cantidad) || 1)
-                    )}
-                    )
-                  </button>
+                  {/* 4. Selección múltiple de Talles */}
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-semibold text-slate-700">
+                        4. Talles ({selectedSizes.length} de {productSizes.length})
+                      </label>
+                      <button
+                        type="button"
+                        onClick={toggleAllSizes}
+                        className="text-[11px] font-bold text-[#1E293B] hover:underline"
+                      >
+                        {selectedSizes.length === productSizes.length
+                          ? 'Desmarcar todos'
+                          : 'Seleccionar todos'}
+                      </button>
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {productSizes.map((talle) => {
+                        const active = selectedSizes.includes(talle);
+                        return (
+                          <button
+                            key={talle}
+                            type="button"
+                            onClick={() => toggleSizeSelection(talle)}
+                            className={`inline-flex h-8 min-w-9 items-center justify-center rounded-md border px-2.5 text-xs font-semibold transition ${
+                              active
+                                ? 'border-[#111827] bg-[#111827] text-white'
+                                : 'border-slate-300 bg-white text-slate-700 hover:border-[#1E293B]'
+                            }`}
+                          >
+                            {talle}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 5. Cantidad por cada combinación + Botón Agregar */}
+                  <div className="flex flex-col gap-2.5 border-t border-slate-100 pt-3 sm:flex-row sm:items-end">
+                    <div className="sm:w-36">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Cant. por variante
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        required
+                        value={cantidad}
+                        onChange={(e) => setCantidad(e.target.value)}
+                        className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-bold text-[#111827] focus:border-[#1E293B] focus:outline-none"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={matchingCurveVariants.length === 0}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-[#1E293B] bg-[#F5F5F5] px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-[#1E293B] transition hover:bg-[#1E293B] hover:text-white disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400"
+                    >
+                      <Plus className="h-4 w-4" />
+                      {matchingCurveVariants.length > 0
+                        ? `Agregar ${curveTotalUnits} u. (${matchingCurveVariants.length} var. · ${formatARS(
+                            curveTotalCost
+                          )})`
+                        : 'Seleccioná al menos 1 color y 1 talle'}
+                    </button>
+                  </div>
                 </form>
 
-                {/* Derecha: lista temporal del cliente actual */}
+                {/* Derecha: Borrador actual antes de guardar en la tanda */}
                 <div className="flex flex-col justify-between rounded-md border border-slate-200 bg-[#F5F5F5]/70 p-3.5 lg:col-span-5">
                   <div>
                     <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                      <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                        Prendas del cliente actual
-                      </span>
-                      <span className="text-xs font-semibold text-slate-500">
-                        {draftTotalUnits} u.
-                      </span>
+                      <div>
+                        <span className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                          Borrador actual ({draftTotalUnits} u.)
+                        </span>
+                        <span className="text-[11px] font-medium text-slate-500">
+                          Destino:{' '}
+                          <strong className="text-[#111827]">
+                            {destinoMode === 'stock_propio'
+                              ? 'Stock Propio (Local)'
+                              : clienteNombre.trim() || 'Sin nombre aún'}
+                          </strong>
+                        </span>
+                      </div>
+                      {draftItems.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleClearDraft}
+                          className="text-[11px] font-semibold text-red-600 hover:underline"
+                        >
+                          Vaciar
+                        </button>
+                      )}
                     </div>
 
                     {draftItems.length === 0 ? (
-                      <p className="py-8 text-center text-xs text-slate-400">
-                        Agregá una o más prendas con el botón de la izquierda.
+                      <p className="py-10 text-center text-xs text-slate-400">
+                        Elegí colores y talles a la izquierda (ej. &quot;Seleccionar
+                        todos&quot;) y tocá Agregar para armar el lote.
                       </p>
                     ) : (
-                      <ul className="divide-y divide-slate-200 py-1">
+                      <ul className="max-h-72 divide-y divide-slate-200 overflow-y-auto py-1 pr-1">
                         {draftItems.map((it) => (
                           <li
                             key={it.uid}
@@ -688,11 +937,19 @@ export default function SupplierOrdersTab() {
 
                     <button
                       type="button"
-                      disabled={!clienteNombre.trim() || draftItems.length === 0}
+                      disabled={
+                        !targetDestinationName ||
+                        draftItems.length === 0 ||
+                        busyAction
+                      }
                       onClick={handleSaveClientOrder}
                       className="w-full rounded-md bg-[#111827] px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-white transition hover:bg-[#1E293B] disabled:cursor-not-allowed disabled:bg-slate-300"
                     >
-                      Guardar pedido del cliente
+                      {busyAction
+                        ? 'Guardando en la tanda...'
+                        : destinoMode === 'stock_propio'
+                        ? 'Guardar en la Tanda (Stock Propio)'
+                        : 'Guardar Pedido del Cliente'}
                     </button>
                   </div>
                 </div>
@@ -702,7 +959,6 @@ export default function SupplierOrdersTab() {
 
           {/* Doble vista automática dentro de la Tanda */}
           <div className="rounded-lg border border-slate-200 bg-white">
-            {/* Tabs A y B */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 pt-3">
               <div className="flex gap-4 overflow-x-auto">
                 <button
@@ -727,7 +983,8 @@ export default function SupplierOrdersTab() {
                   }`}
                 >
                   <Users className="h-4 w-4" />
-                  Detalle por Cliente ({selectedTanda.pedidosClientes.length})
+                  Detalle por Destino / Cliente (
+                  {selectedTanda.pedidosClientes.length})
                 </button>
               </div>
 
@@ -759,7 +1016,7 @@ export default function SupplierOrdersTab() {
               )}
             </div>
 
-            {/* Pestaña A: Resumen para el Proveedor (Agrupado) */}
+            {/* Pestaña A: Resumen para el Proveedor */}
             {innerTab === 'proveedor' && (
               <div className="p-4 sm:p-5">
                 {groupedItems.length === 0 ? (
@@ -768,11 +1025,10 @@ export default function SupplierOrdersTab() {
                   </div>
                 ) : (
                   <div className="space-y-4">
-                    {/* Resumen destacado arriba */}
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div className="rounded-md border border-slate-200 bg-[#F5F5F5] p-3.5">
                         <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                          Total de unidades
+                          Total de unidades a pedir
                         </span>
                         <p className="mt-1 text-2xl font-extrabold text-[#111827]">
                           {totalUnidadesTanda}{' '}
@@ -791,7 +1047,6 @@ export default function SupplierOrdersTab() {
                       </div>
                     </div>
 
-                    {/* Tabla agrupada */}
                     <div className="overflow-x-auto rounded-md border border-slate-200">
                       <table className="w-full text-left text-xs">
                         <thead className="border-b border-slate-200 bg-[#F5F5F5] text-[11px] uppercase tracking-wider text-slate-500">
@@ -841,23 +1096,22 @@ export default function SupplierOrdersTab() {
               </div>
             )}
 
-            {/* Pestaña B: Detalle por Cliente (Para repartir) */}
+            {/* Pestaña B: Detalle por Destino / Cliente */}
             {innerTab === 'clientes' && (
               <div className="p-4 sm:p-5">
                 {selectedTanda.pedidosClientes.length === 0 ? (
                   <div className="py-10 text-center text-xs text-slate-400">
-                    Todavía no hay clientes cargados en esta tanda.
+                    Todavía no hay pedidos cargados en esta tanda.
                   </div>
                 ) : (
                   <div className="space-y-3">
                     <div className="flex items-center justify-between text-xs text-slate-500">
                       <span>
-                        Entregas:{' '}
+                        Completados:{' '}
                         <strong className="text-[#111827]">
                           {deliveredCount} de{' '}
                           {selectedTanda.pedidosClientes.length}
-                        </strong>{' '}
-                        clientes entregados
+                        </strong>
                       </span>
                     </div>
 
@@ -873,20 +1127,31 @@ export default function SupplierOrdersTab() {
                             className={`rounded-lg border p-4 transition ${
                               pc.entregado
                                 ? 'border-emerald-200 bg-emerald-50/40'
+                                : pc.esStockPropio
+                                ? 'border-[#1E293B]/30 bg-slate-50/60'
                                 : 'border-slate-200 bg-white'
                             }`}
                           >
                             <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
                               <div>
-                                <h4
-                                  className={`text-sm font-bold ${
-                                    pc.entregado
-                                      ? 'text-slate-500 line-through'
-                                      : 'text-[#111827]'
-                                  }`}
-                                >
-                                  {pc.cliente}
-                                </h4>
+                                <div className="flex items-center gap-2">
+                                  <h4
+                                    className={`text-sm font-bold ${
+                                      pc.entregado
+                                        ? 'text-slate-500 line-through'
+                                        : 'text-[#111827]'
+                                    }`}
+                                  >
+                                    {pc.esStockPropio
+                                      ? 'Stock Propio (Local)'
+                                      : pc.cliente}
+                                  </h4>
+                                  {pc.esStockPropio && (
+                                    <span className="rounded bg-[#1E293B] px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                                      Reposición
+                                    </span>
+                                  )}
+                                </div>
                                 <p className="text-[11px] text-slate-500">
                                   {clientUnits}{' '}
                                   {clientUnits === 1 ? 'unidad' : 'unidades'}
@@ -894,40 +1159,49 @@ export default function SupplierOrdersTab() {
                               </div>
 
                               <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  disabled={busyAction}
-                                  onClick={() =>
-                                    runTandaAction(() =>
-                                      toggleClientDelivered(
-                                        selectedTanda.id,
-                                        pc.cliente
+                                {!pc.esStockPropio && (
+                                  <button
+                                    type="button"
+                                    disabled={busyAction}
+                                    onClick={() =>
+                                      runTandaAction(() =>
+                                        toggleClientDelivered(
+                                          selectedTanda.id,
+                                          pc.cliente
+                                        )
                                       )
-                                    )
-                                  }
-                                  className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition ${
-                                    pc.entregado
-                                      ? 'border-emerald-300 bg-emerald-600 text-white hover:bg-emerald-700'
-                                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                                  }`}
-                                >
-                                  {pc.entregado ? (
-                                    <>
-                                      <CheckCircle2 className="h-3.5 w-3.5" />
-                                      Entregado
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Clock className="h-3.5 w-3.5" />
-                                      Pendiente
-                                    </>
-                                  )}
-                                </button>
+                                    }
+                                    className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition ${
+                                      pc.entregado
+                                        ? 'border-emerald-300 bg-emerald-600 text-white hover:bg-emerald-700'
+                                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    {pc.entregado ? (
+                                      <>
+                                        <CheckCircle2 className="h-3.5 w-3.5" />
+                                        Entregado
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Clock className="h-3.5 w-3.5" />
+                                        Pendiente
+                                      </>
+                                    )}
+                                  </button>
+                                )}
+
+                                {pc.esStockPropio && selectedTanda.stockImpactado && (
+                                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white">
+                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                    En Stock
+                                  </span>
+                                )}
 
                                 {isTandaEditable && (
                                   <button
                                     type="button"
-                                    title="Eliminar pedido del cliente"
+                                    title="Eliminar lote completo"
                                     onClick={() =>
                                       runTandaAction(() =>
                                         removeClientOrderFromTanda(
@@ -944,7 +1218,7 @@ export default function SupplierOrdersTab() {
                               </div>
                             </div>
 
-                            <ul className="mt-2.5 divide-y divide-slate-100">
+                            <ul className="mt-2.5 max-h-56 divide-y divide-slate-100 overflow-y-auto pr-1">
                               {pc.items.map((item) => (
                                 <li
                                   key={item.id}
@@ -989,13 +1263,14 @@ export default function SupplierOrdersTab() {
                               <div className="mt-2.5 border-t border-slate-100 pt-2">
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    handlePrefillClient(pc.cliente)
-                                  }
+                                  onClick={() => handlePrefillClient(pc)}
                                   className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1E293B] hover:underline"
                                 >
                                   <Plus className="h-3 w-3" />
-                                  Agregar más prendas a {pc.cliente}
+                                  Sumar más prendas a{' '}
+                                  {pc.esStockPropio
+                                    ? 'Stock Propio'
+                                    : pc.cliente}
                                 </button>
                               </div>
                             )}
@@ -1056,6 +1331,11 @@ export default function SupplierOrdersTab() {
                               Archivada
                             </span>
                           )}
+                          {t.stockImpactado && (
+                            <span className="rounded-sm bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                              Stock ingresado
+                            </span>
+                          )}
                           {isSelected && (
                             <span className="rounded-sm bg-[#1E293B] px-1.5 py-0.5 text-[10px] font-semibold text-white">
                               Viéndola ahora
@@ -1063,12 +1343,7 @@ export default function SupplierOrdersTab() {
                           )}
                         </div>
                         <p className="text-[11px] text-slate-500">
-                          {formatDateTime(t.fechaCreacion)} ·{' '}
-                          {t.pedidosClientes.length}{' '}
-                          {t.pedidosClientes.length === 1
-                            ? 'cliente'
-                            : 'clientes'}{' '}
-                          · {tUnits} u.
+                          {formatDateTime(t.fechaCreacion)} · {tUnits} u.
                         </p>
                       </div>
 

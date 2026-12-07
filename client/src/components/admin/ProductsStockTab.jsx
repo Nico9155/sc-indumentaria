@@ -10,6 +10,7 @@ import {
   X,
   Check,
   CheckCircle2,
+  Layers,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatARS } from '../../utils/format';
@@ -50,6 +51,12 @@ export default function ProductsStockTab() {
   const [expandedId, setExpandedId] = useState(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
 
+  // Estado de la barra de ajuste rápido por curva (dentro del producto abierto)
+  const [showCurveBar, setShowCurveBar] = useState(false);
+  const [curveColors, setCurveColors] = useState([]);
+  const [curveSizes, setCurveSizes] = useState([]);
+  const [curveQty, setCurveQty] = useState(1);
+
   // Cambios de stock pendientes: { [varianteId]: { productoId, varianteId, newStock } }
   const [pendingStocks, setPendingStocks] = useState({});
   const [stockSavedMsg, setStockSavedMsg] = useState('');
@@ -71,6 +78,57 @@ export default function ProductsStockTab() {
       setCategoriaId(categorias[0].id);
     }
   }, [categorias, categoriaId]);
+
+  // Inicializar curva con todos los colores y talles al expandir un producto
+  useEffect(() => {
+    setShowCurveBar(false);
+    const prod = productos.find((p) => p.id === expandedId);
+    if (!prod) {
+      setCurveColors([]);
+      setCurveSizes([]);
+      return;
+    }
+    const cols = getProductColors(prod).map((c) => c.color);
+    const szs = Array.from(new Set(prod.variantes.map((v) => v.talle)));
+    setCurveColors(cols);
+    setCurveSizes(szs);
+    setCurveQty(1);
+  }, [expandedId, productos]);
+
+  const handleApplyCurveToProduct = (prod, mode) => {
+    if (curveColors.length === 0 || curveSizes.length === 0) return;
+    setStockSavedMsg('');
+    setStockError('');
+    const amount = Math.max(0, Math.trunc(Number(curveQty) || 0));
+    const colorSet = new Set(curveColors);
+    const sizeSet = new Set(curveSizes);
+
+    setPendingStocks((prev) => {
+      const next = { ...prev };
+      for (const v of prod.variantes) {
+        if (!colorSet.has(v.color) || !sizeSet.has(v.talle)) continue;
+        const currentShown =
+          next[v.id] !== undefined ? next[v.id].newStock : v.stock;
+        const target =
+          mode === 'add'
+            ? Math.max(0, currentShown + amount)
+            : mode === 'sub'
+            ? Math.max(0, currentShown - amount)
+            : Math.max(0, amount);
+
+        if (target === v.stock) {
+          delete next[v.id];
+        } else {
+          next[v.id] = {
+            productoId: prod.id,
+            varianteId: v.id,
+            newStock: target,
+          };
+        }
+      }
+      return next;
+    });
+  };
 
   const catMap = Object.fromEntries(categorias.map((c) => [c.id, c.nombre]));
 
@@ -363,8 +421,174 @@ export default function ProductsStockTab() {
               </div>
 
               {/* Tabla de variantes con edición pendiente de stock */}
-              {isExpanded && (
+              {isExpanded && (() => {
+                const uniqueSizes = Array.from(
+                  new Set(prod.variantes.map((v) => v.talle))
+                );
+                const matchedCount = prod.variantes.filter(
+                  (v) =>
+                    curveColors.includes(v.color) && curveSizes.includes(v.talle)
+                ).length;
+
+                return (
                 <div className="border-t border-slate-200 bg-[#F5F5F5]/60">
+                  {/* Barra de Ajuste Rápido por Curva */}
+                  <div className="border-b border-slate-200 bg-white px-4 py-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowCurveBar((prev) => !prev)}
+                        className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1E293B] hover:text-[#111827]"
+                      >
+                        <Layers className="h-3.5 w-3.5" />
+                        {showCurveBar
+                          ? 'Ocultar ajuste rápido por curva'
+                          : 'Ajuste rápido por curva (varios colores y talles a la vez)'}
+                      </button>
+                    </div>
+
+                    {showCurveBar && (
+                      <div className="mt-3 space-y-3 rounded-md border border-slate-200 bg-[#F5F5F5] p-3">
+                        {/* Colores */}
+                        <div>
+                          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700">
+                            <span>
+                              Colores ({curveColors.length} de {colors.length})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCurveColors(
+                                  curveColors.length === colors.length
+                                    ? []
+                                    : colors.map((c) => c.color)
+                                )
+                              }
+                              className="font-bold text-[#1E293B] hover:underline"
+                            >
+                              {curveColors.length === colors.length
+                                ? 'Desmarcar todos'
+                                : 'Seleccionar todos'}
+                            </button>
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {colors.map((c) => {
+                              const active = curveColors.includes(c.color);
+                              return (
+                                <button
+                                  key={c.color}
+                                  type="button"
+                                  onClick={() =>
+                                    setCurveColors((prev) =>
+                                      prev.includes(c.color)
+                                        ? prev.filter((x) => x !== c.color)
+                                        : [...prev, c.color]
+                                    )
+                                  }
+                                  className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 text-xs font-medium transition ${
+                                    active
+                                      ? 'border-[#1E293B] bg-[#1E293B] text-white'
+                                      : 'border-slate-300 bg-white text-slate-700'
+                                  }`}
+                                >
+                                  <span
+                                    className="h-2.5 w-2.5 rounded-full border border-slate-300"
+                                    style={{ backgroundColor: c.hex }}
+                                  />
+                                  {c.color}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Talles */}
+                        <div>
+                          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700">
+                            <span>
+                              Talles ({curveSizes.length} de {uniqueSizes.length})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCurveSizes(
+                                  curveSizes.length === uniqueSizes.length
+                                    ? []
+                                    : [...uniqueSizes]
+                                )
+                              }
+                              className="font-bold text-[#1E293B] hover:underline"
+                            >
+                              {curveSizes.length === uniqueSizes.length
+                                ? 'Desmarcar todos'
+                                : 'Seleccionar todos'}
+                            </button>
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {uniqueSizes.map((talle) => {
+                              const active = curveSizes.includes(talle);
+                              return (
+                                <button
+                                  key={talle}
+                                  type="button"
+                                  onClick={() =>
+                                    setCurveSizes((prev) =>
+                                      prev.includes(talle)
+                                        ? prev.filter((x) => x !== talle)
+                                        : [...prev, talle]
+                                    )
+                                  }
+                                  className={`inline-flex h-7 min-w-8 items-center justify-center rounded border px-2 text-xs font-semibold transition ${
+                                    active
+                                      ? 'border-[#111827] bg-[#111827] text-white'
+                                      : 'border-slate-300 bg-white text-slate-700'
+                                  }`}
+                                >
+                                  {talle}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Cantidad + Acciones */}
+                        <div className="flex flex-wrap items-end gap-2 border-t border-slate-200 pt-2.5">
+                          <div className="w-24">
+                            <label className="block text-[11px] font-semibold text-slate-700">
+                              Unidades
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              value={curveQty}
+                              onChange={(e) => setCurveQty(e.target.value)}
+                              className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-[#111827]"
+                            />
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={matchedCount === 0}
+                            onClick={() => handleApplyCurveToProduct(prod, 'add')}
+                            className="rounded-md bg-[#1E293B] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#111827] disabled:opacity-40"
+                          >
+                            Sumar +{Math.max(0, Math.trunc(Number(curveQty) || 0))} a{' '}
+                            {matchedCount} var.
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={matchedCount === 0}
+                            onClick={() => handleApplyCurveToProduct(prod, 'set')}
+                            className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#111827] transition hover:bg-slate-100 disabled:opacity-40"
+                          >
+                            Fijar en {Math.max(0, Math.trunc(Number(curveQty) || 0))}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
                       <thead className="border-b border-slate-200 bg-[#F5F5F5] text-[11px] uppercase tracking-wider text-slate-500">
@@ -482,7 +706,8 @@ export default function ProductsStockTab() {
                     </table>
                   </div>
                 </div>
-              )}
+                );
+              })()}
             </div>
           );
         })}

@@ -33,7 +33,7 @@ function mapTandaEstadoToUi(dbEstado) {
   return { estado: 'Recibida', archivada: true };
 }
 
-function hydrateTandas(tandaRows, pedidoRows) {
+function hydrateTandas(tandaRows, pedidoRows, impactedTandaIds = new Set()) {
   const pedidosByTanda = new Map();
   for (const row of pedidoRows) {
     const tid = Number(row.tanda_id);
@@ -51,11 +51,13 @@ function hydrateTandas(tandaRows, pedidoRows) {
     for (const r of rows) {
       if (r.estado === 'CANCELADO') continue;
       const clientKey = r.cliente_nombre.trim().toLowerCase();
+      const isOwnStock = r.cliente_nombre.trim().toUpperCase() === 'STOCK PROPIO';
 
       if (!clientGroups.has(clientKey)) {
         clientGroups.set(clientKey, {
           id: clientKey,
           cliente: r.cliente_nombre.trim(),
+          esStockPropio: isOwnStock,
           cliente_telefono: r.cliente_telefono || null,
           items: [],
         });
@@ -90,6 +92,7 @@ function hydrateTandas(tandaRows, pedidoRows) {
       estado_db: t.estado,
       estado: uiStatus.estado,
       archivada: uiStatus.archivada,
+      stockImpactado: impactedTandaIds.has(tid),
       fechaCreacion: t.fecha_apertura,
       fecha_apertura: t.fecha_apertura,
       fecha_cierre: t.fecha_cierre,
@@ -99,8 +102,29 @@ function hydrateTandas(tandaRows, pedidoRows) {
   });
 }
 
+async function getImpactedTandaIds(dbClient = pool, tandaIdFilter = null) {
+  if (tandaIdFilter !== null) {
+    const res = await dbClient.query(
+      'SELECT 1 FROM movimientos_inventario WHERE motivo LIKE $1 LIMIT 1',
+      [`[TANDA#${Number(tandaIdFilter)}]%`]
+    );
+    return res.rows.length > 0 ? new Set([Number(tandaIdFilter)]) : new Set();
+  }
+
+  const res = await dbClient.query(
+    `SELECT DISTINCT (substring(motivo FROM '^\\[TANDA#([0-9]+)\\]'))::bigint AS tanda_id
+     FROM movimientos_inventario
+     WHERE motivo LIKE '[TANDA#%'`
+  );
+  const set = new Set();
+  for (const r of res.rows) {
+    if (r.tanda_id) set.add(Number(r.tanda_id));
+  }
+  return set;
+}
+
 async function getSingleHydratedTanda(tandaId, dbClient = pool) {
-  const [tandaRes, pedidosRes] = await Promise.all([
+  const [tandaRes, pedidosRes, impactedSet] = await Promise.all([
     dbClient.query('SELECT * FROM tandas WHERE id = $1', [tandaId]),
     dbClient.query(
       `SELECT tp.*,
@@ -116,20 +140,21 @@ async function getSingleHydratedTanda(tandaId, dbClient = pool) {
        ORDER BY tp.id ASC`,
       [tandaId]
     ),
+    getImpactedTandaIds(dbClient, tandaId),
   ]);
 
   if (tandaRes.rows.length === 0) {
     throw new AppError('Tanda no encontrada.', 404);
   }
 
-  return hydrateTandas(tandaRes.rows, pedidosRes.rows)[0];
+  return hydrateTandas(tandaRes.rows, pedidosRes.rows, impactedSet)[0];
 }
 
 /**
  * Lista todas las tandas con sus pedidos agrupados por cliente.
  */
 export async function listTandas() {
-  const [tandasRes, pedidosRes] = await Promise.all([
+  const [tandasRes, pedidosRes, impactedSet] = await Promise.all([
     pool.query(
       `SELECT *
        FROM tandas
@@ -147,9 +172,10 @@ export async function listTandas() {
        JOIN productos p ON p.id = pv.producto_id
        ORDER BY tp.id ASC`
     ),
+    getImpactedTandaIds(pool),
   ]);
 
-  return hydrateTandas(tandasRes.rows, pedidosRes.rows);
+  return hydrateTandas(tandasRes.rows, pedidosRes.rows, impactedSet);
 }
 
 /**
@@ -498,4 +524,126 @@ export async function removeClientFromTanda(tandaIdParam, clienteParam) {
   );
 
   return getSingleHydratedTanda(tandaId);
+}
+
+/**
+ * Ingresa de forma atómica e idempotente toda la mercadería de 'STOCK PROPIO'
+ * de una tanda RECIBIDA al inventario real, registrando los movimientos ENTRADA.
+ */
+export async function impactOwnStockFromTanda(tandaIdParam, userId) {
+  const tandaId = Number(tandaIdParam);
+  if (!Number.isInteger(tandaId) || tandaId <= 0) {
+    throw new AppError('ID de tanda inválido.', 400);
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const tandaRes = await client.query(
+      'SELECT * FROM tandas WHERE id = $1 FOR UPDATE',
+      [tandaId]
+    );
+    const tanda = tandaRes.rows[0];
+    if (!tanda) {
+      throw new AppError('Tanda no encontrada.', 404);
+    }
+
+    if (tanda.estado !== 'RECIBIDA' && tanda.estado !== 'CERRADA') {
+      throw new AppError(
+        'Primero debés marcar la tanda como Recibida antes de ingresar su mercadería al stock.',
+        409
+      );
+    }
+
+    const markerPrefix = `[TANDA#${tandaId}]`;
+    const alreadyImpacted = await client.query(
+      'SELECT 1 FROM movimientos_inventario WHERE motivo LIKE $1 LIMIT 1',
+      [`${markerPrefix}%`]
+    );
+    if (alreadyImpacted.rows.length > 0) {
+      throw new AppError(
+        'El Stock Propio de esta tanda ya fue ingresado al inventario anteriormente.',
+        409
+      );
+    }
+
+    const ownItemsRes = await client.query(
+      `SELECT variante_id, cantidad
+       FROM tanda_pedidos
+       WHERE tanda_id = $1
+         AND UPPER(TRIM(cliente_nombre)) = 'STOCK PROPIO'
+         AND estado <> 'CANCELADO'`,
+      [tandaId]
+    );
+
+    if (ownItemsRes.rows.length === 0) {
+      throw new AppError(
+        'Esta tanda no contiene prendas cargadas para Stock Propio.',
+        400
+      );
+    }
+
+    const qtyByVariant = new Map();
+    let totalUnits = 0;
+    for (const row of ownItemsRes.rows) {
+      const vid = Number(row.variante_id);
+      const qty = Number(row.cantidad);
+      qtyByVariant.set(vid, (qtyByVariant.get(vid) || 0) + qty);
+      totalUnits += qty;
+    }
+
+    const sortedVarIds = Array.from(qtyByVariant.keys()).sort((a, b) => a - b);
+    const motivoText = `${markerPrefix} Ingreso por recepción de ${tanda.nombre}`;
+
+    for (const varId of sortedVarIds) {
+      const qty = qtyByVariant.get(varId);
+      const lockVar = await client.query(
+        'SELECT stock FROM producto_variantes WHERE id = $1 FOR UPDATE',
+        [varId]
+      );
+      if (lockVar.rows.length === 0) continue;
+
+      const stockAnterior = Number(lockVar.rows[0].stock);
+      const stockNuevo = stockAnterior + qty;
+
+      await client.query(
+        'UPDATE producto_variantes SET stock = $1 WHERE id = $2',
+        [stockNuevo, varId]
+      );
+
+      await client.query(
+        `INSERT INTO movimientos_inventario (
+           variante_id, usuario_id, tipo, cantidad,
+           stock_anterior, stock_nuevo, motivo
+         )
+         VALUES ($1, $2, 'ENTRADA', $3, $4, $5, $6)`,
+        [varId, userId, qty, stockAnterior, stockNuevo, motivoText]
+      );
+    }
+
+    // Marcar los ítems de Stock Propio como recibidos/entregados en la tanda
+    await client.query(
+      `UPDATE tanda_pedidos
+       SET estado = 'ENTREGADO'
+       WHERE tanda_id = $1
+         AND UPPER(TRIM(cliente_nombre)) = 'STOCK PROPIO'
+         AND estado <> 'CANCELADO'`,
+      [tandaId]
+    );
+
+    const hydrated = await getSingleHydratedTanda(tandaId, client);
+    await client.query('COMMIT');
+
+    return {
+      tanda: hydrated,
+      unidadesIngresadas: totalUnits,
+      variantesActualizadas: sortedVarIds.length,
+    };
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }

@@ -3,10 +3,11 @@ import { Link } from 'react-router-dom';
 import {
   Search,
   X,
-  Lock,
   ShieldCheck,
   Layers,
   Instagram,
+  User,
+  LayoutDashboard,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import ProductCard from '../components/store/ProductCard';
@@ -21,6 +22,7 @@ export default function CatalogPage() {
     catalogLoading,
     catalogError,
     fetchPublicCatalog,
+    adminUser,
   } = useStore();
   const [selectedCategoryId, setSelectedCategoryId] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -67,11 +69,11 @@ export default function CatalogPage() {
         INDUMENTARIA CLÁSICA Y DE TRABAJO · VENTAS POR MENOR Y MAYOR
       </div>
 
-      {/* Header Principal */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6">
-          <div className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-            {/* Marca + accesos discretos en móvil */}
+      {/* Header Principal con Logo oficial + Buscador + Ingresar */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white shadow-2xs">
+        <div className="bg-[#081221] text-white">
+          <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            {/* Logo + acciones rápidas en móvil */}
             <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
@@ -79,32 +81,48 @@ export default function CatalogPage() {
                   setSelectedCategoryId('all');
                   setSearchQuery('');
                 }}
-                className="text-left"
+                className="flex items-center focus:outline-none"
+                aria-label="Inicio SC Indumentaria"
               >
-                <span className="block text-lg font-extrabold tracking-[0.14em] text-[#111827] sm:text-xl">
-                  SC INDUMENTARIA
-                </span>
-                <span className="block text-[10px] font-medium uppercase tracking-[0.2em] text-slate-500">
-                  Clásica &amp; Trabajo
-                </span>
+                <img
+                  src="/logo.jpeg"
+                  alt="SC Indumentaria - Clásica y de Trabajo"
+                  className="h-11 w-44 object-cover object-center sm:h-12 sm:w-52"
+                />
               </button>
 
-              {/* Instagram en móvil */}
-              <div className="flex items-center sm:hidden">
+              {/* Acciones en móvil (Instagram + Ingresar) */}
+              <div className="flex items-center gap-1.5 sm:hidden">
                 <a
                   href={INSTAGRAM_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label="Instagram @sc.indumentaria.ar"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 transition hover:bg-[#F5F5F5] hover:text-[#111827]"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-700 text-slate-200 transition hover:bg-slate-800 hover:text-white"
                 >
                   <Instagram className="h-4 w-4" />
                 </a>
+                <Link
+                  to="/admin"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-700"
+                >
+                  {adminUser ? (
+                    <>
+                      <LayoutDashboard className="h-3.5 w-3.5" />
+                      Panel
+                    </>
+                  ) : (
+                    <>
+                      <User className="h-3.5 w-3.5" />
+                      Ingresar
+                    </>
+                  )}
+                </Link>
               </div>
             </div>
 
-            {/* Buscador + Instagram en escritorio */}
-            <div className="flex w-full items-center gap-2 sm:max-w-md sm:justify-end">
+            {/* Buscador + Instagram + Ingresar en escritorio */}
+            <div className="flex w-full items-center gap-2.5 sm:max-w-xl sm:justify-end">
               <div className="relative flex-1">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
@@ -112,14 +130,14 @@ export default function CatalogPage() {
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Buscar prenda (ej. Cargo, Chomba, Buzo)..."
-                  className="w-full rounded-md border border-slate-300 bg-[#F5F5F5] py-2 pl-9 pr-8 text-sm text-[#111827] placeholder:text-slate-400 focus:border-[#1E293B] focus:bg-white focus:outline-none"
+                  className="w-full rounded-md border border-slate-700 bg-slate-900/80 py-2 pl-9 pr-8 text-sm text-white placeholder:text-slate-400 focus:border-slate-400 focus:bg-slate-900 focus:outline-none"
                 />
                 {searchQuery && (
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
                     aria-label="Limpiar búsqueda"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#111827]"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -131,18 +149,37 @@ export default function CatalogPage() {
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="Instagram @sc.indumentaria.ar"
-                className="hidden shrink-0 items-center gap-1.5 rounded-md border border-slate-200 px-2.5 py-2 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:bg-[#F5F5F5] hover:text-[#111827] sm:inline-flex"
+                className="hidden shrink-0 items-center gap-1.5 rounded-md border border-slate-700 px-2.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-slate-800 hover:text-white sm:inline-flex"
               >
                 <Instagram className="h-4 w-4" />
-                <span className="hidden md:inline">@sc.indumentaria.ar</span>
+                <span className="hidden lg:inline">@sc.indumentaria.ar</span>
               </a>
+
+              <Link
+                to="/admin"
+                className="hidden shrink-0 items-center gap-1.5 rounded-md border border-slate-600 bg-white/10 px-3 py-2 text-xs font-semibold text-white transition hover:bg-white/20 sm:inline-flex"
+              >
+                {adminUser ? (
+                  <>
+                    <LayoutDashboard className="h-3.5 w-3.5" />
+                    Panel
+                  </>
+                ) : (
+                  <>
+                    <User className="h-3.5 w-3.5" />
+                    Ingresar
+                  </>
+                )}
+              </Link>
             </div>
           </div>
+        </div>
 
-          {/* Filtros por Categoría */}
+        {/* Filtros por Categoría */}
+        <div className="mx-auto max-w-7xl px-4 sm:px-6">
           <nav
             aria-label="Categorías"
-            className="-mb-px flex items-center gap-1 overflow-x-auto pb-2.5 pt-0.5 sm:gap-2"
+            className="flex items-center gap-1 overflow-x-auto py-2.5 sm:gap-2"
           >
             <button
               type="button"
@@ -294,13 +331,6 @@ export default function CatalogPage() {
               </span>{' '}
               · Indumentaria Clásica y de Trabajo
             </span>
-            <Link
-              to="/admin"
-              aria-label="Panel interno"
-              className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-300 transition hover:text-slate-500"
-            >
-              <Lock className="h-3 w-3" />
-            </Link>
           </div>
           <a
             href={INSTAGRAM_URL}

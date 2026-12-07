@@ -25,7 +25,7 @@ const router = Router();
  *               email:
  *                 type: string
  *                 description: Nombre de usuario o correo electrónico del administrador
- *                 example: Nicolas
+ *                 example: admin
  *               password:
  *                 type: string
  *                 format: password

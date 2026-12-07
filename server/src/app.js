@@ -13,9 +13,22 @@ import { notFoundHandler, errorHandler } from './middlewares/error.middleware.js
 
 const app = express();
 
+const allowedOrigins = String(env.CLIENT_URL || '')
+  .split(',')
+  .map((url) => url.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
 app.use(
   cors({
-    origin: env.CLIENT_URL,
+    origin(origin, callback) {
+      // Permitir peticiones sin Origin (ej. navegador abriendo /api-docs, curl o GitHub Actions)
+      if (!origin) return callback(null, true);
+      const cleanOrigin = origin.replace(/\/+$/, '');
+      if (allowedOrigins.includes(cleanOrigin)) {
+        return callback(null, true);
+      }
+      return callback(new Error(`Origen no permitido por CORS: ${origin}`));
+    },
     credentials: true,
   })
 );
