@@ -7,10 +7,13 @@ BEGIN;
 
 -- -----------------------------------------------------------------------------
 -- Función reutilizable para actualizar automáticamente la columna updated_at
+-- search_path fijo: evita el aviso "Function Search Path Mutable" del Security
+-- Advisor de Supabase (NOW() vive en pg_catalog, siempre visible).
 -- -----------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION set_updated_at()
+CREATE OR REPLACE FUNCTION public.set_updated_at()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = ''
 AS $$
 BEGIN
   NEW.updated_at = NOW();
@@ -36,6 +39,11 @@ DROP TRIGGER IF EXISTS trg_usuarios_updated_at ON usuarios;
 CREATE TRIGGER trg_usuarios_updated_at
 BEFORE UPDATE ON usuarios
 FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- Email único sin distinguir mayúsculas (ADMIN@x.com = admin@x.com).
+-- El backend debe guardar y buscar el email normalizado con LOWER(TRIM(...)).
+CREATE UNIQUE INDEX IF NOT EXISTS uq_usuarios_email_lower
+  ON usuarios (LOWER(email));
 
 -- -----------------------------------------------------------------------------
 -- 2. Refresh Tokens (Sesiones JWT rotativas y revocables)
@@ -78,21 +86,40 @@ FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 CREATE TABLE IF NOT EXISTS productos (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   categoria_id BIGINT NOT NULL REFERENCES categorias(id) ON DELETE RESTRICT,
+  codigo VARCHAR(40) UNIQUE,
   nombre VARCHAR(150) NOT NULL CHECK (LENGTH(TRIM(nombre)) > 0),
   slug VARCHAR(170) NOT NULL UNIQUE CHECK (LENGTH(TRIM(slug)) > 0),
   descripcion TEXT,
+  destacados TEXT[] NOT NULL DEFAULT '{}',
+  nota_precio VARCHAR(150),
+  min_mayorista INTEGER NOT NULL DEFAULT 0,
+  tabla_medidas_url TEXT,
   precio_costo NUMERIC(12, 2) NOT NULL DEFAULT 0 CHECK (precio_costo >= 0),
   precio_minorista NUMERIC(12, 2) NOT NULL CHECK (precio_minorista >= 0),
-  precio_mayorista NUMERIC(12, 2) NOT NULL CHECK (precio_mayorista >= 0),
+  -- Opcional (NULL permitido) para productos que solo tienen un único precio (ej. guantes)
+  precio_mayorista NUMERIC(12, 2) CHECK (precio_mayorista IS NULL OR precio_mayorista >= 0),
   activo BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT chk_productos_codigo_no_vacio CHECK (codigo IS NULL OR LENGTH(TRIM(codigo)) > 0),
+  CONSTRAINT chk_productos_min_mayorista CHECK (min_mayorista >= 0),
+  CONSTRAINT chk_productos_tabla_medidas_url CHECK (
+    tabla_medidas_url IS NULL OR LENGTH(TRIM(tabla_medidas_url)) > 0
+  ),
+  -- Si tiene precio mayorista, nunca puede superar al minorista
+  CONSTRAINT chk_productos_mayorista_lte_minorista CHECK (
+    precio_mayorista IS NULL OR precio_mayorista <= precio_minorista
+  )
 );
 
 DROP TRIGGER IF EXISTS trg_productos_updated_at ON productos;
 CREATE TRIGGER trg_productos_updated_at
 BEFORE UPDATE ON productos
 FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- Código interno único sin distinguir mayúsculas (SC-PAN-01 = sc-pan-01)
+CREATE UNIQUE INDEX IF NOT EXISTS uq_productos_codigo_lower
+  ON productos (LOWER(TRIM(codigo))) WHERE codigo IS NOT NULL;
 
 -- -----------------------------------------------------------------------------
 -- 5. Variantes de producto (Control de stock por talle y color)
@@ -103,9 +130,10 @@ CREATE TABLE IF NOT EXISTS producto_variantes (
   producto_id BIGINT NOT NULL REFERENCES productos(id) ON DELETE RESTRICT,
   talle VARCHAR(30) NOT NULL CHECK (LENGTH(TRIM(talle)) > 0),
   color VARCHAR(60) NOT NULL CHECK (LENGTH(TRIM(color)) > 0),
-  sku VARCHAR(80) UNIQUE,
+  -- SKU opcional: NULL permitido (varios NULL no chocan). Cadena vacía prohibida:
+  -- el backend debe convertir '' a NULL.
+  sku VARCHAR(80) UNIQUE CHECK (sku IS NULL OR LENGTH(TRIM(sku)) > 0),
   stock INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
-  precio_override NUMERIC(12, 2) CHECK (precio_override IS NULL OR precio_override >= 0),
   activa BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -120,24 +148,44 @@ FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 CREATE UNIQUE INDEX IF NOT EXISTS uq_producto_variantes_prod_color_talle
   ON producto_variantes (producto_id, LOWER(TRIM(color)), LOWER(TRIM(talle)));
 
+-- SKU único sin distinguir mayúsculas (REM-01 = rem-01); los NULL quedan fuera
+CREATE UNIQUE INDEX IF NOT EXISTS uq_producto_variantes_sku_lower
+  ON producto_variantes (LOWER(TRIM(sku))) WHERE sku IS NOT NULL;
+
 -- -----------------------------------------------------------------------------
--- 6. Imágenes de producto (URLs WebP en Cloudinary asociadas al producto general)
+-- 6. Imágenes de producto (Rutas estáticas /productos/... o URLs externas/Cloudinary)
+--    Permite asociar opcionalmente cada imagen a un color y su código hex (#RRGGBB)
+--    para mantener 3FN sin repetir la URL en cada talle de producto_variantes.
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS producto_imagenes (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   producto_id BIGINT NOT NULL REFERENCES productos(id) ON DELETE CASCADE,
   url TEXT NOT NULL CHECK (LENGTH(TRIM(url)) > 0),
   public_id VARCHAR(255),
+  color VARCHAR(60),
+  color_hex VARCHAR(7),
   es_principal BOOLEAN NOT NULL DEFAULT FALSE,
   orden INTEGER NOT NULL DEFAULT 0 CHECK (orden >= 0),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT chk_producto_imagenes_color CHECK (color IS NULL OR LENGTH(TRIM(color)) > 0),
+  CONSTRAINT chk_producto_imagenes_color_hex CHECK (
+    color_hex IS NULL OR color_hex ~ '^#[0-9A-Fa-f]{6}$'
+  )
 );
 
 DROP TRIGGER IF EXISTS trg_producto_imagenes_updated_at ON producto_imagenes;
 CREATE TRIGGER trg_producto_imagenes_updated_at
 BEFORE UPDATE ON producto_imagenes
 FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- Como máximo una imagen principal por producto
+CREATE UNIQUE INDEX IF NOT EXISTS uq_producto_imagenes_principal
+  ON producto_imagenes (producto_id) WHERE es_principal = TRUE;
+
+-- Evita cargar dos veces la misma URL de imagen en el mismo producto
+CREATE UNIQUE INDEX IF NOT EXISTS uq_producto_imagenes_prod_url
+  ON producto_imagenes (producto_id, url);
 
 -- -----------------------------------------------------------------------------
 -- 7. Medios de pago (Normalizado para escalabilidad de caja)
@@ -177,17 +225,20 @@ FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 -- -----------------------------------------------------------------------------
 -- 9. Ítems de venta (Snapshot inmutable de costo y precio al momento de vender)
+--    Las ventas no se borran: se anulan (estado = 'ANULADA'). Por eso RESTRICT.
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS venta_items (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  venta_id BIGINT NOT NULL REFERENCES ventas(id) ON DELETE CASCADE,
+  venta_id BIGINT NOT NULL REFERENCES ventas(id) ON DELETE RESTRICT,
   variante_id BIGINT NOT NULL REFERENCES producto_variantes(id) ON DELETE RESTRICT,
   cantidad INTEGER NOT NULL CHECK (cantidad > 0),
   tipo_precio VARCHAR(20) NOT NULL CHECK (tipo_precio IN ('MINORISTA', 'MAYORISTA', 'CUSTOM')),
   costo_unitario NUMERIC(12, 2) NOT NULL CHECK (costo_unitario >= 0),
   precio_unitario NUMERIC(12, 2) NOT NULL CHECK (precio_unitario >= 0),
   subtotal NUMERIC(12, 2) NOT NULL CHECK (subtotal >= 0),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  -- Sin descuentos por línea: el subtotal debe ser exactamente cantidad x precio
+  CONSTRAINT chk_venta_items_subtotal CHECK (subtotal = cantidad * precio_unitario)
 );
 
 -- -----------------------------------------------------------------------------
@@ -196,14 +247,20 @@ CREATE TABLE IF NOT EXISTS venta_items (
 CREATE TABLE IF NOT EXISTS movimientos_inventario (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   variante_id BIGINT NOT NULL REFERENCES producto_variantes(id) ON DELETE RESTRICT,
-  venta_id BIGINT REFERENCES ventas(id) ON DELETE SET NULL,
+  venta_id BIGINT REFERENCES ventas(id) ON DELETE RESTRICT,
   usuario_id BIGINT NOT NULL REFERENCES usuarios(id) ON DELETE RESTRICT,
   tipo VARCHAR(25) NOT NULL CHECK (tipo IN ('ENTRADA', 'SALIDA', 'AJUSTE_POSITIVO', 'AJUSTE_NEGATIVO')),
   cantidad INTEGER NOT NULL CHECK (cantidad > 0),
   stock_anterior INTEGER NOT NULL CHECK (stock_anterior >= 0),
   stock_nuevo INTEGER NOT NULL CHECK (stock_nuevo >= 0),
   motivo TEXT,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  -- El stock resultante debe ser coherente con el tipo y la cantidad del movimiento
+  CONSTRAINT chk_movimientos_stock_coherente CHECK (
+    (tipo IN ('ENTRADA', 'AJUSTE_POSITIVO') AND stock_nuevo = stock_anterior + cantidad)
+    OR
+    (tipo IN ('SALIDA', 'AJUSTE_NEGATIVO') AND stock_nuevo = stock_anterior - cantidad)
+  )
 );
 
 -- -----------------------------------------------------------------------------
@@ -219,7 +276,9 @@ CREATE TABLE IF NOT EXISTS tandas (
   observaciones TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  CONSTRAINT chk_tandas_fechas CHECK (fecha_cierre IS NULL OR fecha_cierre >= fecha_apertura)
+  CONSTRAINT chk_tandas_fechas CHECK (fecha_cierre IS NULL OR fecha_cierre >= fecha_apertura),
+  -- Una tanda CERRADA debe tener fecha de cierre
+  CONSTRAINT chk_tandas_cerrada_con_fecha CHECK (estado <> 'CERRADA' OR fecha_cierre IS NOT NULL)
 );
 
 DROP TRIGGER IF EXISTS trg_tandas_updated_at ON tandas;
@@ -232,18 +291,25 @@ FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS tanda_pedidos (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  tanda_id BIGINT NOT NULL REFERENCES tandas(id) ON DELETE CASCADE,
+  tanda_id BIGINT NOT NULL REFERENCES tandas(id) ON DELETE RESTRICT,
   variante_id BIGINT NOT NULL REFERENCES producto_variantes(id) ON DELETE RESTRICT,
-  venta_id BIGINT REFERENCES ventas(id) ON DELETE SET NULL,
+  venta_id BIGINT REFERENCES ventas(id) ON DELETE RESTRICT,
   cliente_nombre VARCHAR(120) NOT NULL CHECK (LENGTH(TRIM(cliente_nombre)) > 0),
   cliente_telefono VARCHAR(40),
   cantidad INTEGER NOT NULL CHECK (cantidad > 0),
+  -- Registro operativo de lo señado (saldo a cobrar = cantidad * precio_pactado - senia).
+  -- La caja real lee únicamente ventas COMPLETADAS: al entregar y generar la venta,
+  -- ventas.total registra el total completo del pedido para no duplicar ingresos.
   senia NUMERIC(12, 2) NOT NULL DEFAULT 0 CHECK (senia >= 0),
   precio_pactado NUMERIC(12, 2) NOT NULL CHECK (precio_pactado >= 0),
   estado VARCHAR(20) NOT NULL DEFAULT 'PENDIENTE' CHECK (estado IN ('PENDIENTE', 'ENTREGADO', 'CANCELADO')),
   observaciones TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  -- La seña no puede superar el total pactado del pedido
+  CONSTRAINT chk_tanda_pedidos_senia_lte_total CHECK (senia <= cantidad * precio_pactado),
+  -- Solo un pedido ENTREGADO puede estar vinculado a una venta (el vínculo sigue siendo opcional)
+  CONSTRAINT chk_tanda_pedidos_venta_solo_entregado CHECK (venta_id IS NULL OR estado = 'ENTREGADO')
 );
 
 DROP TRIGGER IF EXISTS trg_tanda_pedidos_updated_at ON tanda_pedidos;
@@ -264,7 +330,8 @@ CREATE INDEX IF NOT EXISTS idx_productos_categoria_id ON productos (categoria_id
 CREATE INDEX IF NOT EXISTS idx_productos_activos ON productos (categoria_id, created_at DESC) WHERE activo = TRUE;
 
 -- Variantes e imágenes
-CREATE INDEX IF NOT EXISTS idx_producto_variantes_producto_id ON producto_variantes (producto_id);
+-- (producto_id ya está cubierto por uq_producto_variantes_prod_color_talle)
+DROP INDEX IF EXISTS idx_producto_variantes_producto_id;
 CREATE INDEX IF NOT EXISTS idx_producto_variantes_activas ON producto_variantes (producto_id) WHERE activa = TRUE;
 CREATE INDEX IF NOT EXISTS idx_producto_imagenes_producto_orden ON producto_imagenes (producto_id, orden);
 
@@ -283,15 +350,18 @@ CREATE INDEX IF NOT EXISTS idx_movimientos_usuario_id ON movimientos_inventario 
 
 -- Tandas y pedidos
 CREATE INDEX IF NOT EXISTS idx_tandas_estado ON tandas (estado, fecha_apertura DESC);
-CREATE INDEX IF NOT EXISTS idx_tanda_pedidos_tanda_id ON tanda_pedidos (tanda_id);
+-- (tanda_id ya está cubierto por idx_tanda_pedidos_estado)
+DROP INDEX IF EXISTS idx_tanda_pedidos_tanda_id;
 CREATE INDEX IF NOT EXISTS idx_tanda_pedidos_variante_id ON tanda_pedidos (variante_id);
 CREATE INDEX IF NOT EXISTS idx_tanda_pedidos_venta_id ON tanda_pedidos (venta_id) WHERE venta_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_tanda_pedidos_estado ON tanda_pedidos (tanda_id, estado);
 
 -- =============================================================================
 -- SEGURIDAD EN SUPABASE (Row Level Security)
--- Express se conecta mediante Session Pooler con rol privilegiado (bypassea RLS),
--- mientras que habilitar RLS sin políticas bloquea cualquier acceso público accidental
+-- Express se conecta mediante Session Pooler con el rol postgres, que es dueño de
+-- las tablas y por eso no queda sujeto a RLS (si se usara otro rol no dueño,
+-- haría falta crear políticas). Habilitar RLS sin políticas bloquea cualquier
+-- acceso público accidental
 -- desde la API PostgREST de Supabase (rol anon / authenticated).
 -- =============================================================================
 

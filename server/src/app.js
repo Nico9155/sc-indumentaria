@@ -3,6 +3,9 @@ import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import { env } from './config/env.js';
 import { pool } from './config/db.js';
+import { setupSwagger } from './config/swagger.js';
+import authRoutes from './routes/auth.routes.js';
+import { notFoundHandler, errorHandler } from './middlewares/error.middleware.js';
 
 const app = express();
 
@@ -14,7 +17,48 @@ app.use(
 );
 app.use(express.json());
 app.use(cookieParser());
-//_req es una convención para indicar que ese parámetro no se usa en esta función
+
+// Documentación interactiva OpenAPI 3.0 (/api-docs y /api-docs.json)
+setupSwagger(app);
+
+app.get('/', (_req, res) => {
+  res.json({
+    name: 'SC Indumentaria API',
+    status: 'online',
+    docs: '/api-docs',
+  });
+});
+
+/**
+ * @openapi
+ * /api/ping:
+ *   get:
+ *     tags:
+ *       - Sistema
+ *     summary: Healthcheck del servidor y keep-alive de PostgreSQL (Supabase)
+ *     description: Ejecuta una consulta mínima (SELECT NOW()) para verificar la conexión activa con Supabase y evitar la pausa por inactividad del plan gratuito.
+ *     responses:
+ *       200:
+ *         description: Conexión exitosa con PostgreSQL
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 status:
+ *                   type: string
+ *                   example: ok
+ *                 dbTime:
+ *                   type: string
+ *                   format: date-time
+ *                   example: "2026-12-07T04:00:00.000Z"
+ *       500:
+ *         description: Error de conexión con la base de datos
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ */
 app.get('/api/ping', async (_req, res) => {
   try {
     const result = await pool.query('SELECT NOW()');
@@ -30,5 +74,12 @@ app.get('/api/ping', async (_req, res) => {
     });
   }
 });
+
+// Rutas de la API
+app.use('/api/auth', authRoutes);
+
+// Manejo de rutas inexistentes y errores globales
+app.use(notFoundHandler);
+app.use(errorHandler);
 
 export default app;
