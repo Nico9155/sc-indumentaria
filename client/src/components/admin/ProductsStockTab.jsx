@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   Plus,
   ChevronDown,
@@ -47,20 +47,30 @@ export default function ProductsStockTab() {
     createProduct,
   } = useStore();
 
-  const [expandedId, setExpandedId] = useState(productos[0]?.id || null);
+  const [expandedId, setExpandedId] = useState(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
 
   // Cambios de stock pendientes: { [varianteId]: { productoId, varianteId, newStock } }
   const [pendingStocks, setPendingStocks] = useState({});
   const [stockSavedMsg, setStockSavedMsg] = useState('');
+  const [stockError, setStockError] = useState('');
+  const [savingStock, setSavingStock] = useState(false);
 
   // Estado formulario nuevo producto
   const [nombre, setNombre] = useState('');
   const [codigo, setCodigo] = useState('');
   const [categoriaId, setCategoriaId] = useState(categorias[0]?.id || 1);
   const [descripcion, setDescripcion] = useState('');
-  const [minMayorista, setMinMayorista] = useState(6);
+  const [minMayorista, setMinMayorista] = useState(5);
   const [variantes, setVariantes] = useState([{ ...EMPTY_VARIANT }]);
+  const [creatingProduct, setCreatingProduct] = useState(false);
+  const [createError, setCreateError] = useState('');
+
+  useEffect(() => {
+    if (categorias.length > 0 && !categorias.some((c) => c.id === categoriaId)) {
+      setCategoriaId(categorias[0].id);
+    }
+  }, [categorias, categoriaId]);
 
   const catMap = Object.fromEntries(categorias.map((c) => [c.id, c.nombre]));
 
@@ -90,22 +100,31 @@ export default function ProductsStockTab() {
     });
   };
 
-  const handleConfirmStockChanges = () => {
-    if (pendingCount === 0) return;
-    const applied = applyStockChanges(pendingList);
-    setPendingStocks({});
-    if (applied > 0) {
-      setStockSavedMsg(
-        `Se confirmaron ${applied} ${
-          applied === 1 ? 'ajuste de stock' : 'ajustes de stock'
-        } y se registraron en el Historial de Movimientos.`
-      );
+  const handleConfirmStockChanges = async () => {
+    if (pendingCount === 0 || savingStock) return;
+    setStockError('');
+    setSavingStock(true);
+    try {
+      const res = await applyStockChanges(pendingList);
+      setPendingStocks({});
+      if (res.applied > 0) {
+        setStockSavedMsg(
+          `Se confirmaron ${res.applied} ${
+            res.applied === 1 ? 'ajuste de stock' : 'ajustes de stock'
+          } en la base de datos y se registraron en el Historial.`
+        );
+      }
+    } catch (err) {
+      setStockError(err.message || 'No se pudieron aplicar los ajustes de stock.');
+    } finally {
+      setSavingStock(false);
     }
   };
 
   const handleCancelStockChanges = () => {
     setPendingStocks({});
     setStockSavedMsg('');
+    setStockError('');
   };
 
   const handleAddVariantRow = () => {
@@ -123,30 +142,39 @@ export default function ProductsStockTab() {
     setVariantes((prev) => prev.filter((_, i) => i !== idx));
   };
 
-  const handleCreateSubmit = (e) => {
+  const handleCreateSubmit = async (e) => {
     e.preventDefault();
+    if (creatingProduct) return;
     const validVariants = variantes.filter(
       (v) => v.color.trim() && v.talle.trim()
     );
     if (!nombre.trim() || validVariants.length === 0) return;
 
-    createProduct({
-      nombre,
-      codigo,
-      categoria_id: categoriaId,
-      descripcion:
-        descripcion.trim() ||
-        'Prenda de indumentaria clásica y resistente SC Indumentaria.',
-      min_mayorista: minMayorista,
-      variantes: validVariants,
-    });
+    setCreateError('');
+    setCreatingProduct(true);
+    try {
+      await createProduct({
+        nombre,
+        codigo,
+        categoria_id: categoriaId,
+        descripcion:
+          descripcion.trim() ||
+          'Prenda de indumentaria clásica y resistente SC Indumentaria.',
+        min_mayorista: minMayorista,
+        variantes: validVariants,
+      });
 
-    setNombre('');
-    setCodigo('');
-    setDescripcion('');
-    setMinMayorista(6);
-    setVariantes([{ ...EMPTY_VARIANT }]);
-    setShowCreateModal(false);
+      setNombre('');
+      setCodigo('');
+      setDescripcion('');
+      setMinMayorista(5);
+      setVariantes([{ ...EMPTY_VARIANT }]);
+      setShowCreateModal(false);
+    } catch (err) {
+      setCreateError(err.message || 'No se pudo crear el producto.');
+    } finally {
+      setCreatingProduct(false);
+    }
   };
 
   return (
@@ -196,13 +224,20 @@ export default function ProductsStockTab() {
             </button>
             <button
               type="button"
+              disabled={savingStock}
               onClick={handleConfirmStockChanges}
-              className="inline-flex items-center gap-1.5 rounded-md bg-white px-3.5 py-1.5 text-xs font-bold text-[#111827] transition hover:bg-slate-100"
+              className="inline-flex items-center gap-1.5 rounded-md bg-white px-3.5 py-1.5 text-xs font-bold text-[#111827] transition hover:bg-slate-100 disabled:opacity-60"
             >
               <Check className="h-4 w-4" />
-              Confirmar cambios
+              {savingStock ? 'Guardando...' : 'Confirmar cambios'}
             </button>
           </div>
+        </div>
+      )}
+
+      {stockError && (
+        <div className="rounded-md border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">
+          {stockError}
         </div>
       )}
 
@@ -379,7 +414,9 @@ export default function ProductsStockTab() {
                                 {formatARS(v.precio_normal)}
                               </td>
                               <td className="px-3 py-2.5 text-right text-[#1E293B]">
-                                {formatARS(v.precio_mayorista)}
+                                {v.precio_mayorista > 0
+                                  ? formatARS(v.precio_mayorista)
+                                  : '—'}
                               </td>
                               <td className="px-4 py-2.5">
                                 <div className="flex items-center justify-end gap-1.5">
@@ -475,6 +512,11 @@ export default function ProductsStockTab() {
             </div>
 
             <form onSubmit={handleCreateSubmit} className="mt-4 space-y-5">
+              {createError && (
+                <div className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
+                  {createError}
+                </div>
+              )}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-700">
@@ -726,9 +768,10 @@ export default function ProductsStockTab() {
                 </button>
                 <button
                   type="submit"
-                  className="rounded-md bg-[#1E293B] px-5 py-2 text-xs font-semibold text-white hover:bg-[#111827]"
+                  disabled={creatingProduct}
+                  className="rounded-md bg-[#1E293B] px-5 py-2 text-xs font-semibold text-white hover:bg-[#111827] disabled:opacity-60"
                 >
-                  Guardar Producto
+                  {creatingProduct ? 'Guardando...' : 'Guardar Producto'}
                 </button>
               </div>
             </form>

@@ -1,16 +1,26 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Lock, ArrowLeft, LogIn } from 'lucide-react';
+import { Lock, ArrowLeft, LogIn, AlertCircle } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 
 export default function AdminLogin() {
   const { loginAdmin } = useStore();
-  const [email, setEmail] = useState('admin@scindumentaria.com');
-  const [password, setPassword] = useState('demo1234');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    loginAdmin(email);
+    setErrorMsg('');
+    setSubmitting(true);
+    try {
+      await loginAdmin(email.trim(), password);
+    } catch (err) {
+      setErrorMsg(err.message || 'No se pudo iniciar sesión. Verificá tus datos.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -24,20 +34,29 @@ export default function AdminLogin() {
             SC INDUMENTARIA
           </h1>
           <p className="mt-1 text-xs font-medium uppercase tracking-wider text-slate-500">
-            Panel de Administración · Modo Demo
+            Panel de Administración
           </p>
         </div>
+
+        {errorMsg && (
+          <div className="mt-5 flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-              Correo electrónico
+              Usuario o correo electrónico
             </label>
             <input
-              type="email"
+              type="text"
               required
+              autoComplete="username"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              placeholder="Ej. Nicolas o tu@correo.com"
               className="mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#1E293B] focus:outline-none"
             />
           </div>
@@ -49,24 +68,27 @@ export default function AdminLogin() {
             <input
               type="password"
               required
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
               className="mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#1E293B] focus:outline-none"
             />
           </div>
 
           <button
             type="submit"
-            className="flex w-full items-center justify-center gap-2 rounded-md bg-[#1E293B] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#111827]"
+            disabled={submitting}
+            className="flex w-full items-center justify-center gap-2 rounded-md bg-[#1E293B] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#111827] disabled:cursor-not-allowed disabled:opacity-70"
           >
             <LogIn className="h-4 w-4" />
-            Ingresar en Modo Demo
+            {submitting ? 'Ingresando...' : 'Iniciar Sesión'}
           </button>
         </form>
 
         <div className="mt-5 rounded-md bg-[#F5F5F5] p-3 text-center text-[11px] text-slate-600">
-          Credenciales de prueba precargadas. La sesión y los cambios se guardan
-          localmente en tu navegador (<code className="font-mono">localStorage</code>).
+          Acceso exclusivo para administradores autorizados. La sesión permanece
+          activa en este dispositivo durante 7 días.
         </div>
 
         <div className="mt-5 text-center">

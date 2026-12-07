@@ -118,6 +118,8 @@ export default function SupplierOrdersTab() {
   const [cantidad, setCantidad] = useState(1);
   const [draftItems, setDraftItems] = useState([]);
   const [formFeedback, setFormFeedback] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [busyAction, setBusyAction] = useState(false);
 
   useEffect(() => {
     if (colors.length > 0 && !colors.some((c) => c.color === selectedColorName)) {
@@ -140,10 +142,24 @@ export default function SupplierOrdersTab() {
   useEffect(() => {
     setEditingName(false);
     setFormFeedback('');
+    setActionError('');
   }, [selectedTandaId]);
 
-  const handleCreateNewTanda = () => {
-    const created = createTanda();
+  const runTandaAction = async (fn) => {
+    setActionError('');
+    setBusyAction(true);
+    try {
+      return await fn();
+    } catch (err) {
+      setActionError(err.message || 'No se pudo completar la operación en la tanda.');
+      return null;
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleCreateNewTanda = async () => {
+    const created = await runTandaAction(() => createTanda());
     if (created) {
       setSelectedTandaId(created.id);
       setInnerTab('proveedor');
@@ -156,10 +172,10 @@ export default function SupplierOrdersTab() {
     setEditingName(true);
   };
 
-  const handleSaveName = (e) => {
+  const handleSaveName = async (e) => {
     e.preventDefault();
     if (!selectedTanda || !nameDraft.trim()) return;
-    updateTandaName(selectedTanda.id, nameDraft);
+    await runTandaAction(() => updateTandaName(selectedTanda.id, nameDraft));
     setEditingName(false);
   };
 
@@ -185,12 +201,13 @@ export default function SupplierOrdersTab() {
         ...prev,
         {
           uid: `${Date.now()}-${Math.random()}`,
+          varianteId: activeVariant.id,
           productoId: selectedProduct.id,
           nombreProducto: selectedProduct.nombre,
           color: activeVariant.color,
           talle: activeVariant.talle,
           cantidad: qty,
-          costoUnitario: activeVariant.costo,
+          costoUnitario: activeVariant.costo || 0,
         },
       ];
     });
@@ -201,16 +218,21 @@ export default function SupplierOrdersTab() {
     setDraftItems((prev) => prev.filter((it) => it.uid !== uid));
   };
 
-  const handleSaveClientOrder = () => {
-    if (!selectedTanda || selectedTanda.estado !== 'Abierta') return;
+  const handleSaveClientOrder = async () => {
+    if (!selectedTanda || selectedTanda.estado !== 'Abierta' || busyAction) return;
     const cleanName = clienteNombre.trim();
     if (!cleanName || draftItems.length === 0) return;
 
-    saveClientOrderInTanda(selectedTanda.id, cleanName, draftItems);
-    setFormFeedback(`Pedido guardado para ${cleanName}.`);
-    setClienteNombre('');
-    setDraftItems([]);
-    setCantidad(1);
+    const ok = await runTandaAction(async () => {
+      await saveClientOrderInTanda(selectedTanda.id, cleanName, draftItems);
+      return true;
+    });
+    if (ok) {
+      setFormFeedback(`Pedido guardado para ${cleanName}.`);
+      setClienteNombre('');
+      setDraftItems([]);
+      setCantidad(1);
+    }
   };
 
   const handlePrefillClient = (name) => {
@@ -296,14 +318,21 @@ export default function SupplierOrdersTab() {
         {!openTanda && (
           <button
             type="button"
+            disabled={busyAction}
             onClick={handleCreateNewTanda}
-            className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#1E293B] px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-white shadow-xs transition hover:bg-[#111827]"
+            className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#1E293B] px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-white shadow-xs transition hover:bg-[#111827] disabled:opacity-60"
           >
             <Plus className="h-4 w-4" />
             Nueva Tanda de Pedido
           </button>
         )}
       </div>
+
+      {actionError && (
+        <div className="rounded-md border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">
+          {actionError}
+        </div>
+      )}
 
       {/* Estado vacío si todavía no existe ninguna tanda */}
       {!selectedTanda ? (
@@ -417,7 +446,12 @@ export default function SupplierOrdersTab() {
                       <button
                         key={est}
                         type="button"
-                        onClick={() => updateTandaStatus(selectedTanda.id, est)}
+                        disabled={busyAction}
+                        onClick={() =>
+                          runTandaAction(() =>
+                            updateTandaStatus(selectedTanda.id, est)
+                          )
+                        }
                         className={`rounded px-2.5 py-1 text-[11px] font-semibold transition ${
                           isCurrent
                             ? 'bg-[#1E293B] text-white shadow-xs'
@@ -434,7 +468,10 @@ export default function SupplierOrdersTab() {
                   !selectedTanda.archivada && (
                     <button
                       type="button"
-                      onClick={() => archiveTanda(selectedTanda.id)}
+                      disabled={busyAction}
+                      onClick={() =>
+                        runTandaAction(() => archiveTanda(selectedTanda.id))
+                      }
                       className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
                     >
                       <Archive className="h-3.5 w-3.5" />
@@ -859,10 +896,13 @@ export default function SupplierOrdersTab() {
                               <div className="flex items-center gap-1.5">
                                 <button
                                   type="button"
+                                  disabled={busyAction}
                                   onClick={() =>
-                                    toggleClientDelivered(
-                                      selectedTanda.id,
-                                      pc.id
+                                    runTandaAction(() =>
+                                      toggleClientDelivered(
+                                        selectedTanda.id,
+                                        pc.cliente
+                                      )
                                     )
                                   }
                                   className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition ${
@@ -889,9 +929,11 @@ export default function SupplierOrdersTab() {
                                     type="button"
                                     title="Eliminar pedido del cliente"
                                     onClick={() =>
-                                      removeClientOrderFromTanda(
-                                        selectedTanda.id,
-                                        pc.id
+                                      runTandaAction(() =>
+                                        removeClientOrderFromTanda(
+                                          selectedTanda.id,
+                                          pc.cliente
+                                        )
                                       )
                                     }
                                     className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
@@ -925,10 +967,12 @@ export default function SupplierOrdersTab() {
                                         type="button"
                                         title="Quitar ítem"
                                         onClick={() =>
-                                          removeClientItemFromTanda(
-                                            selectedTanda.id,
-                                            pc.id,
-                                            item.id
+                                          runTandaAction(() =>
+                                            removeClientItemFromTanda(
+                                              selectedTanda.id,
+                                              pc.cliente,
+                                              item.id
+                                            )
                                           )
                                         }
                                         className="text-slate-400 hover:text-red-600"
@@ -1043,7 +1087,7 @@ export default function SupplierOrdersTab() {
                             title="Eliminar tanda vacía"
                             onClick={(e) => {
                               e.stopPropagation();
-                              deleteTanda(t.id);
+                              runTandaAction(() => deleteTanda(t.id));
                             }}
                             className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
                           >

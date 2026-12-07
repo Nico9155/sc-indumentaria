@@ -6,13 +6,25 @@ import {
   CheckCircle2,
   Banknote,
   ArrowRightLeft,
+  CreditCard,
+  Smartphone,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatARS } from '../../utils/format';
 import { getProductColors } from '../../utils/productHelpers';
 
+function getPaymentIcon(nombre) {
+  const lower = String(nombre || '').toLowerCase();
+  if (lower.includes('efectivo')) return Banknote;
+  if (lower.includes('mercado')) return Smartphone;
+  if (lower.includes('tarjeta') || lower.includes('débito') || lower.includes('crédito')) {
+    return CreditCard;
+  }
+  return ArrowRightLeft;
+}
+
 export default function RegisterSaleTab({ onSaleCompleted }) {
-  const { productos, registerSale } = useStore();
+  const { productos, mediosPago, registerSale } = useStore();
   const activeProducts = useMemo(
     () => productos.filter((p) => p.activo),
     [productos]
@@ -22,7 +34,9 @@ export default function RegisterSaleTab({ onSaleCompleted }) {
     activeProducts[0]?.id || ''
   );
   const selectedProduct = useMemo(
-    () => activeProducts.find((p) => p.id === Number(selectedProdId)) || activeProducts[0],
+    () =>
+      activeProducts.find((p) => p.id === Number(selectedProdId)) ||
+      activeProducts[0],
     [activeProducts, selectedProdId]
   );
 
@@ -45,9 +59,22 @@ export default function RegisterSaleTab({ onSaleCompleted }) {
   const [precioPersonalizado, setPrecioPersonalizado] = useState(0);
 
   const [ticketItems, setTicketItems] = useState([]);
-  const [medioPago, setMedioPago] = useState('Efectivo');
+  const [medioPago, setMedioPago] = useState(
+    mediosPago[0]?.nombre || 'Efectivo'
+  );
   const [clienteNota, setClienteNota] = useState('');
   const [feedback, setFeedback] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  // Sincronizar medio de pago inicial cuando cargan de la API
+  useEffect(() => {
+    if (
+      mediosPago.length > 0 &&
+      !mediosPago.some((mp) => mp.nombre === medioPago)
+    ) {
+      setMedioPago(mediosPago[0].nombre);
+    }
+  }, [mediosPago, medioPago]);
 
   // Sincronizar color cuando cambia el producto
   useEffect(() => {
@@ -70,6 +97,17 @@ export default function RegisterSaleTab({ onSaleCompleted }) {
       }
     }
   }, [activeColor, selectedVariantId]);
+
+  const hasWholesale = Boolean(
+    activeVariant && activeVariant.precio_mayorista > 0
+  );
+
+  // Si la prenda no tiene mayorista (ej. Guantes), volver a tarifa Normal
+  useEffect(() => {
+    if (!hasWholesale && tipoPrecio === 'Mayorista') {
+      setTipoPrecio('Normal');
+    }
+  }, [hasWholesale, tipoPrecio]);
 
   // Actualizar precio personalizado sugerido al cambiar de variante
   useEffect(() => {
@@ -119,7 +157,7 @@ export default function RegisterSaleTab({ onSaleCompleted }) {
         cantidad: qty,
         tipo_precio: tipoPrecio,
         precio_unitario: computedUnitPrice,
-        costo_unitario: activeVariant.costo,
+        costo_unitario: activeVariant.costo || 0,
       },
     ]);
     setCantidad(1);
@@ -139,20 +177,32 @@ export default function RegisterSaleTab({ onSaleCompleted }) {
   );
   const ticketProfit = ticketTotal - ticketCost;
 
-  const handleConfirmSale = () => {
-    if (ticketItems.length === 0) return;
-    const res = registerSale({
-      items: ticketItems,
-      medio_pago: medioPago,
-      cliente_nota: clienteNota,
-    });
-    if (res.ok) {
-      setTicketItems([]);
-      setClienteNota('');
-      setFeedback({
-        type: 'success',
-        text: `Venta registrada por ${formatARS(ticketTotal)} (${medioPago}). El stock se descontó automáticamente.`,
+  const handleConfirmSale = async () => {
+    if (ticketItems.length === 0 || submitting) return;
+    setFeedback(null);
+    setSubmitting(true);
+    try {
+      const res = await registerSale({
+        items: ticketItems,
+        medio_pago: medioPago,
+        cliente_nota: clienteNota,
       });
+      if (res.ok) {
+        const finalTotal = res.venta?.total ?? ticketTotal;
+        setTicketItems([]);
+        setClienteNota('');
+        setFeedback({
+          type: 'success',
+          text: `Venta #${res.venta?.id || ''} registrada por ${formatARS(finalTotal)} (${medioPago}). El stock se descontó automáticamente.`,
+        });
+      } else {
+        setFeedback({
+          type: 'error',
+          text: res.error || 'No se pudo registrar la venta.',
+        });
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -164,7 +214,7 @@ export default function RegisterSaleTab({ onSaleCompleted }) {
         </h2>
         <p className="text-xs text-slate-500">
           Armá el ticket con una o más prendas. Al confirmar se descuenta el stock
-          y se suma a Caja.
+          en la base de datos y se suma a Caja.
         </p>
       </div>
 
@@ -172,7 +222,7 @@ export default function RegisterSaleTab({ onSaleCompleted }) {
         <div
           className={`flex flex-wrap items-center justify-between gap-2 rounded-md border px-4 py-3 text-xs font-medium ${
             feedback.type === 'success'
-              ? 'border-[#1E293B]/20 bg-[#F5F5F5] text-[#111827]'
+              ? 'border-[#1E293B]/20 bg-white text-[#111827]'
               : 'border-red-200 bg-red-50 text-red-700'
           }`}
         >
@@ -216,7 +266,7 @@ export default function RegisterSaleTab({ onSaleCompleted }) {
               >
                 {activeProducts.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.nombre} ({p.codigo})
+                    {p.nombre} {p.codigo ? `(${p.codigo})` : ''}
                   </option>
                 ))}
               </select>
@@ -270,22 +320,30 @@ export default function RegisterSaleTab({ onSaleCompleted }) {
                 {
                   key: 'Normal',
                   sub: formatARS(activeVariant?.precio_normal || 0),
+                  disabled: false,
                 },
                 {
                   key: 'Mayorista',
-                  sub: formatARS(activeVariant?.precio_mayorista || 0),
+                  sub: hasWholesale
+                    ? formatARS(activeVariant?.precio_mayorista || 0)
+                    : 'No aplica',
+                  disabled: !hasWholesale,
                 },
                 {
                   key: 'Personalizado',
                   sub: 'Editable',
+                  disabled: false,
                 },
               ].map((opt) => (
                 <button
                   key={opt.key}
                   type="button"
+                  disabled={opt.disabled}
                   onClick={() => setTipoPrecio(opt.key)}
                   className={`rounded-md border px-2.5 py-2 text-left transition ${
-                    tipoPrecio === opt.key
+                    opt.disabled
+                      ? 'cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400'
+                      : tipoPrecio === opt.key
                       ? 'border-[#1E293B] bg-[#1E293B] text-white'
                       : 'border-slate-300 bg-white text-[#111827] hover:bg-slate-50'
                   }`}
@@ -293,7 +351,11 @@ export default function RegisterSaleTab({ onSaleCompleted }) {
                   <span className="block text-xs font-bold">{opt.key}</span>
                   <span
                     className={`block text-[11px] ${
-                      tipoPrecio === opt.key ? 'text-slate-200' : 'text-slate-500'
+                      opt.disabled
+                        ? 'text-slate-400'
+                        : tipoPrecio === opt.key
+                        ? 'text-slate-200'
+                        : 'text-slate-500'
                     }`}
                   >
                     {opt.sub}
@@ -413,24 +475,24 @@ export default function RegisterSaleTab({ onSaleCompleted }) {
                 Medio de pago
               </label>
               <div className="mt-1.5 grid grid-cols-2 gap-2">
-                {[
-                  { id: 'Efectivo', icon: Banknote },
-                  { id: 'Transferencia', icon: ArrowRightLeft },
-                ].map(({ id, icon: Icon }) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setMedioPago(id)}
-                    className={`flex items-center justify-center gap-1.5 rounded-md border px-3 py-2 text-xs font-semibold transition ${
-                      medioPago === id
-                        ? 'border-[#1E293B] bg-[#1E293B] text-white'
-                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" />
-                    {id}
-                  </button>
-                ))}
+                {mediosPago.map((mp) => {
+                  const Icon = getPaymentIcon(mp.nombre);
+                  return (
+                    <button
+                      key={mp.id}
+                      type="button"
+                      onClick={() => setMedioPago(mp.nombre)}
+                      className={`flex items-center justify-center gap-1.5 rounded-md border px-2.5 py-2 text-xs font-semibold transition ${
+                        medioPago === mp.nombre
+                          ? 'border-[#1E293B] bg-[#1E293B] text-white'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{mp.nombre}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -468,11 +530,13 @@ export default function RegisterSaleTab({ onSaleCompleted }) {
 
             <button
               type="button"
-              disabled={ticketItems.length === 0}
+              disabled={ticketItems.length === 0 || submitting}
               onClick={handleConfirmSale}
               className="w-full rounded-md bg-[#111827] px-4 py-3 text-xs font-bold uppercase tracking-wider text-white transition hover:bg-[#1E293B] disabled:cursor-not-allowed disabled:bg-slate-300"
             >
-              Confirmar Venta y Descontar Stock
+              {submitting
+                ? 'Registrando venta...'
+                : 'Confirmar Venta y Descontar Stock'}
             </button>
           </div>
         </div>

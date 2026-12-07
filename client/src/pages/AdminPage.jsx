@@ -7,7 +7,7 @@ import {
   ClipboardList,
   LogOut,
   ExternalLink,
-  RotateCcw,
+  RefreshCw,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import AdminLogin from '../components/admin/AdminLogin';
@@ -24,23 +24,29 @@ const TABS = [
 ];
 
 export default function AdminPage() {
-  const { adminUser, logoutAdmin, resetDemoData } = useStore();
+  const {
+    adminUser,
+    authLoading,
+    adminDataLoading,
+    logoutAdmin,
+    refreshAdminData,
+  } = useStore();
   const [activeTab, setActiveTab] = useState('productos');
-  const [confirmReset, setConfirmReset] = useState(false);
+
+  if (authLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F5F5F5] px-4">
+        <div className="flex items-center gap-2.5 rounded-lg border border-slate-200 bg-white px-5 py-3.5 text-xs font-semibold text-slate-700 shadow-xs">
+          <RefreshCw className="h-4 w-4 animate-spin text-[#1E293B]" />
+          Verificando sesión...
+        </div>
+      </div>
+    );
+  }
 
   if (!adminUser) {
     return <AdminLogin />;
   }
-
-  const handleReset = () => {
-    if (!confirmReset) {
-      setConfirmReset(true);
-      setTimeout(() => setConfirmReset(false), 4000);
-      return;
-    }
-    resetDemoData();
-    setConfirmReset(false);
-  };
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F5F5F5] text-[#111827]">
@@ -53,12 +59,24 @@ export default function AdminPage() {
                 SC INDUMENTARIA
               </span>
               <span className="block text-[10px] font-medium uppercase tracking-wider text-slate-300">
-                Panel de Gestión · {adminUser.email}
+                Panel de Gestión · {adminUser.nombre} ({adminUser.email})
               </span>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={refreshAdminData}
+              disabled={adminDataLoading}
+              title="Sincronizar datos con el servidor"
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-600 px-2.5 py-1.5 text-xs font-medium text-slate-100 transition hover:bg-slate-700 disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${adminDataLoading ? 'animate-spin' : ''}`}
+              />
+              <span className="hidden sm:inline">Actualizar</span>
+            </button>
             <Link
               to="/"
               className="inline-flex items-center gap-1.5 rounded-md border border-slate-600 px-3 py-1.5 text-xs font-medium text-slate-100 transition hover:bg-slate-700"
@@ -112,24 +130,13 @@ export default function AdminPage() {
         {activeTab === 'caja' && <CashHistoryTab />}
       </main>
 
-      {/* Footer Admin con botón discreto Resetear datos */}
+      {/* Footer Admin */}
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 py-3.5 text-xs text-slate-500 sm:flex-row sm:px-6">
-          <span>SC Indumentaria · Persistencia local en navegador</span>
-          <button
-            type="button"
-            onClick={handleReset}
-            className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-[11px] font-medium transition ${
-              confirmReset
-                ? 'bg-red-600 text-white'
-                : 'text-slate-500 hover:bg-slate-100 hover:text-[#111827]'
-            }`}
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            {confirmReset
-              ? 'Confirmar reseteo de datos'
-              : 'Resetear datos de prueba'}
-          </button>
+          <span>SC Indumentaria · Sincronizado con PostgreSQL (Supabase)</span>
+          <span className="text-[11px] text-slate-400">
+            Sesión activa: {adminUser.nombre}
+          </span>
         </div>
       </footer>
     </div>

@@ -5,6 +5,10 @@ import { env } from './config/env.js';
 import { pool } from './config/db.js';
 import { setupSwagger } from './config/swagger.js';
 import authRoutes from './routes/auth.routes.js';
+import productosRoutes from './routes/productos.routes.js';
+import inventarioRoutes from './routes/inventario.routes.js';
+import ventasRoutes from './routes/ventas.routes.js';
+import pedidosRoutes from './routes/pedidos.routes.js';
 import { notFoundHandler, errorHandler } from './middlewares/error.middleware.js';
 
 const app = express();
@@ -77,6 +81,10 @@ app.get('/api/ping', async (_req, res) => {
 
 // Rutas de la API
 app.use('/api/auth', authRoutes);
+app.use('/api/productos', productosRoutes);
+app.use('/api/inventario', inventarioRoutes);
+app.use('/api/ventas', ventasRoutes);
+app.use('/api/pedidos', pedidosRoutes);
 
 // Manejo de rutas inexistentes y errores globales
 app.use(notFoundHandler);

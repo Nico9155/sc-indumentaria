@@ -23,21 +23,25 @@ function getRefreshExpiryDate() {
 }
 
 /**
- * Valida credenciales, verifica que el usuario esté activo y emite Access + Refresh Token.
+ * Valida credenciales (admitiendo nombre de usuario o correo electrónico),
+ * verifica que el usuario esté activo y emite Access + Refresh Token.
  */
-export async function loginUser({ email, password }) {
-  if (!email || typeof email !== 'string' || !password || typeof password !== 'string') {
-    throw new AppError('Debés ingresar correo electrónico y contraseña.', 400);
+export async function loginUser({ email, identifier, password }) {
+  const rawLogin = identifier ?? email;
+  if (!rawLogin || typeof rawLogin !== 'string' || !password || typeof password !== 'string') {
+    throw new AppError('Debés ingresar tu usuario (o correo) y contraseña.', 400);
   }
 
-  const normalizedEmail = email.trim().toLowerCase();
+  const normalizedLogin = rawLogin.trim().toLowerCase();
 
   const { rows } = await pool.query(
     `SELECT id, nombre, email, password_hash, rol, activo
      FROM usuarios
-     WHERE LOWER(email) = $1
+     WHERE LOWER(TRIM(email)) = $1
+        OR LOWER(TRIM(nombre)) = $1
+     ORDER BY (LOWER(TRIM(email)) = $1) DESC, id ASC
      LIMIT 1`,
-    [normalizedEmail]
+    [normalizedLogin]
   );
 
   const userRow = rows[0];

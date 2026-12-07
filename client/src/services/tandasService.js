@@ -1,7 +1,4 @@
-// Capa de persistencia para Tandas de Pedido al Proveedor.
-// Encapsulada para reemplazar fácilmente localStorage por llamadas a Supabase en el futuro.
-
-const TANDAS_STORAGE_KEY = 'sc_indumentaria_tandas_v1';
+// Utilidades de agrupación y armado de mensaje WhatsApp para Tandas de Pedido al Proveedor.
 
 export const TANDA_ESTADOS = ['Abierta', 'Pedida al proveedor', 'Recibida'];
 
@@ -11,38 +8,6 @@ export function formatShortDate(date = new Date()) {
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const yyyy = d.getFullYear();
   return `${dd}/${mm}/${yyyy}`;
-}
-
-export function loadTandas() {
-  try {
-    const raw = localStorage.getItem(TANDAS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveTandas(tandas) {
-  localStorage.setItem(TANDAS_STORAGE_KEY, JSON.stringify(tandas));
-}
-
-export function clearTandas() {
-  localStorage.setItem(TANDAS_STORAGE_KEY, JSON.stringify([]));
-}
-
-export function buildNewTanda(existingTandas = [], customName = '') {
-  const nextNumber = existingTandas.length + 1;
-  const now = new Date().toISOString();
-  return {
-    id: Date.now(),
-    nombre: customName.trim() || `Tanda #${nextNumber} - ${formatShortDate(now)}`,
-    fechaCreacion: now,
-    estado: 'Abierta',
-    archivada: false,
-    pedidosClientes: [],
-  };
 }
 
 // Agrupa todos los ítems de una tanda por Producto + Color + Talle

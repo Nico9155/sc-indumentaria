@@ -24,8 +24,8 @@ const router = Router();
  *             properties:
  *               email:
  *                 type: string
- *                 format: email
- *                 example: admin@scindumentaria.com
+ *                 description: Nombre de usuario o correo electrónico del administrador
+ *                 example: Nicolas
  *               password:
  *                 type: string
  *                 format: password
