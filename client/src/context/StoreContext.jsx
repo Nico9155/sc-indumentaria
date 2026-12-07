@@ -4,14 +4,18 @@ import {
   INITIAL_PRODUCTOS,
   INITIAL_VENTAS,
   INITIAL_MOVIMIENTOS_STOCK,
-  INITIAL_PEDIDOS_PROVEEDOR,
 } from '../data/mockData';
+import {
+  loadTandas,
+  saveTandas,
+  clearTandas,
+  buildNewTanda,
+} from '../services/tandasService';
 
 const STORAGE_KEYS = {
   productos: 'sc_indumentaria_productos_v3',
   ventas: 'sc_indumentaria_ventas_v2',
   movimientos: 'sc_indumentaria_movimientos_stock_v2',
-  pedidosProveedor: 'sc_indumentaria_pedidos_proveedor_v2',
   auth: 'sc_indumentaria_admin_auth_v1',
 };
 
@@ -25,22 +29,42 @@ function readStorage(key, fallback) {
   }
 }
 
+function loadSyncedProducts() {
+  const stored = readStorage(STORAGE_KEYS.productos, null);
+  if (!Array.isArray(stored) || stored.length === 0) {
+    return INITIAL_PRODUCTOS;
+  }
+
+  const initialById = new Map(INITIAL_PRODUCTOS.map((p) => [p.id, p]));
+  return stored.map((prod) => {
+    const base = initialById.get(prod.id);
+    if (!base) return prod;
+    const basePricing = base.variantes[0];
+    if (!basePricing) return prod;
+    return {
+      ...prod,
+      min_mayorista: base.min_mayorista,
+      variantes: prod.variantes.map((v) => ({
+        ...v,
+        precio_normal: basePricing.precio_normal,
+        precio_mayorista: basePricing.precio_mayorista,
+      })),
+    };
+  });
+}
+
 const StoreContext = createContext(null);
 
 export function StoreProvider({ children }) {
   const [categorias] = useState(INITIAL_CATEGORIAS);
-  const [productos, setProductos] = useState(() =>
-    readStorage(STORAGE_KEYS.productos, INITIAL_PRODUCTOS)
-  );
+  const [productos, setProductos] = useState(() => loadSyncedProducts());
   const [ventas, setVentas] = useState(() =>
     readStorage(STORAGE_KEYS.ventas, INITIAL_VENTAS)
   );
   const [movimientosStock, setMovimientosStock] = useState(() =>
     readStorage(STORAGE_KEYS.movimientos, INITIAL_MOVIMIENTOS_STOCK)
   );
-  const [pedidosProveedor, setPedidosProveedor] = useState(() =>
-    readStorage(STORAGE_KEYS.pedidosProveedor, INITIAL_PEDIDOS_PROVEEDOR)
-  );
+  const [tandas, setTandas] = useState(() => loadTandas());
   const [adminUser, setAdminUser] = useState(() =>
     readStorage(STORAGE_KEYS.auth, null)
   );
@@ -61,11 +85,8 @@ export function StoreProvider({ children }) {
   }, [movimientosStock]);
 
   useEffect(() => {
-    localStorage.setItem(
-      STORAGE_KEYS.pedidosProveedor,
-      JSON.stringify(pedidosProveedor)
-    );
-  }, [pedidosProveedor]);
+    saveTandas(tandas);
+  }, [tandas]);
 
   useEffect(() => {
     if (adminUser) {
@@ -286,53 +307,163 @@ export function StoreProvider({ children }) {
     [productos]
   );
 
-  // Pedidos al Proveedor (persistidos en localStorage, listos para migrar a Supabase)
-  const addSupplierOrder = useCallback((orderData) => {
-    const qty = Math.max(1, Number(orderData.cantidad) || 1);
-    const costoUnit = Math.max(0, Number(orderData.costo_unitario) || 0);
-    const newOrder = {
-      id: Date.now(),
-      fecha: new Date().toISOString(),
-      cliente_nombre: orderData.cliente_nombre.trim(),
-      producto_id: orderData.producto_id,
-      producto_nombre: orderData.producto_nombre,
-      variante_id: orderData.variante_id,
-      color: orderData.color,
-      talle: orderData.talle,
-      cantidad: qty,
-      costo_unitario: costoUnit,
-      subtotal_costo: costoUnit * qty,
-      estado: orderData.estado || 'Pendiente',
-    };
-    setPedidosProveedor((prev) => [newOrder, ...prev]);
-    return newOrder;
+  // --- Acciones de Tandas de Pedido al Proveedor ---
+  const createTanda = useCallback((customName = '') => {
+    let created = null;
+    setTandas((prev) => {
+      created = buildNewTanda(prev, customName);
+      return [created, ...prev];
+    });
+    return created;
   }, []);
 
-  const updateSupplierOrderStatus = useCallback((orderId, newStatus) => {
-    setPedidosProveedor((prev) =>
-      prev.map((o) => (o.id === orderId ? { ...o, estado: newStatus } : o))
+  const updateTandaName = useCallback((tandaId, newName) => {
+    const trimmed = newName.trim();
+    if (!trimmed) return;
+    setTandas((prev) =>
+      prev.map((t) => (t.id === tandaId ? { ...t, nombre: trimmed } : t))
     );
   }, []);
 
-  const deleteSupplierOrder = useCallback((orderId) => {
-    setPedidosProveedor((prev) => prev.filter((o) => o.id !== orderId));
+  const updateTandaStatus = useCallback((tandaId, newEstado) => {
+    setTandas((prev) =>
+      prev.map((t) => (t.id === tandaId ? { ...t, estado: newEstado } : t))
+    );
+  }, []);
+
+  const archiveTanda = useCallback((tandaId) => {
+    setTandas((prev) =>
+      prev.map((t) => (t.id === tandaId ? { ...t, archivada: true } : t))
+    );
+  }, []);
+
+  const deleteTanda = useCallback((tandaId) => {
+    setTandas((prev) => prev.filter((t) => t.id !== tandaId));
+  }, []);
+
+  // Agrega un cliente con sus ítems a la tanda (si ya existe el cliente, suma los ítems a su pedido)
+  const saveClientOrderInTanda = useCallback((tandaId, clienteNombre, items) => {
+    const cleanName = clienteNombre.trim();
+    if (!cleanName || !items || items.length === 0) return;
+
+    const preparedItems = items.map((it, idx) => ({
+      id: Date.now() + idx,
+      productoId: it.productoId,
+      nombreProducto: it.nombreProducto,
+      color: it.color,
+      talle: it.talle,
+      cantidad: Math.max(1, Number(it.cantidad) || 1),
+      costoUnitario: Math.max(0, Number(it.costoUnitario) || 0),
+    }));
+
+    setTandas((prev) =>
+      prev.map((tanda) => {
+        if (tanda.id !== tandaId) return tanda;
+        const existingIdx = tanda.pedidosClientes.findIndex(
+          (pc) => pc.cliente.trim().toLowerCase() === cleanName.toLowerCase()
+        );
+
+        if (existingIdx !== -1) {
+          const updatedClientes = tanda.pedidosClientes.map((pc, idx) => {
+            if (idx !== existingIdx) return pc;
+            const mergedItems = [...pc.items];
+            preparedItems.forEach((newIt) => {
+              const sameIdx = mergedItems.findIndex(
+                (ex) =>
+                  ex.productoId === newIt.productoId &&
+                  ex.color === newIt.color &&
+                  ex.talle === newIt.talle
+              );
+              if (sameIdx !== -1) {
+                mergedItems[sameIdx] = {
+                  ...mergedItems[sameIdx],
+                  cantidad: mergedItems[sameIdx].cantidad + newIt.cantidad,
+                };
+              } else {
+                mergedItems.push(newIt);
+              }
+            });
+            return { ...pc, items: mergedItems };
+          });
+          return { ...tanda, pedidosClientes: updatedClientes };
+        }
+
+        const newClientOrder = {
+          id: Date.now(),
+          cliente: cleanName,
+          entregado: false,
+          items: preparedItems,
+        };
+
+        return {
+          ...tanda,
+          pedidosClientes: [...tanda.pedidosClientes, newClientOrder],
+        };
+      })
+    );
+  }, []);
+
+  const toggleClientDelivered = useCallback((tandaId, clientOrderId) => {
+    setTandas((prev) =>
+      prev.map((tanda) => {
+        if (tanda.id !== tandaId) return tanda;
+        return {
+          ...tanda,
+          pedidosClientes: tanda.pedidosClientes.map((pc) =>
+            pc.id === clientOrderId ? { ...pc, entregado: !pc.entregado } : pc
+          ),
+        };
+      })
+    );
+  }, []);
+
+  const removeClientItemFromTanda = useCallback(
+    (tandaId, clientOrderId, itemId) => {
+      setTandas((prev) =>
+        prev.map((tanda) => {
+          if (tanda.id !== tandaId) return tanda;
+          const updatedClientes = tanda.pedidosClientes
+            .map((pc) => {
+              if (pc.id !== clientOrderId) return pc;
+              return {
+                ...pc,
+                items: pc.items.filter((it) => it.id !== itemId),
+              };
+            })
+            .filter((pc) => pc.items.length > 0);
+          return { ...tanda, pedidosClientes: updatedClientes };
+        })
+      );
+    },
+    []
+  );
+
+  const removeClientOrderFromTanda = useCallback((tandaId, clientOrderId) => {
+    setTandas((prev) =>
+      prev.map((tanda) => {
+        if (tanda.id !== tandaId) return tanda;
+        return {
+          ...tanda,
+          pedidosClientes: tanda.pedidosClientes.filter(
+            (pc) => pc.id !== clientOrderId
+          ),
+        };
+      })
+    );
   }, []);
 
   const resetDemoData = useCallback(() => {
     setProductos(INITIAL_PRODUCTOS);
     setVentas(INITIAL_VENTAS);
     setMovimientosStock(INITIAL_MOVIMIENTOS_STOCK);
-    setPedidosProveedor(INITIAL_PEDIDOS_PROVEEDOR);
+    setTandas([]);
     localStorage.setItem(STORAGE_KEYS.productos, JSON.stringify(INITIAL_PRODUCTOS));
     localStorage.setItem(STORAGE_KEYS.ventas, JSON.stringify(INITIAL_VENTAS));
     localStorage.setItem(
       STORAGE_KEYS.movimientos,
       JSON.stringify(INITIAL_MOVIMIENTOS_STOCK)
     );
-    localStorage.setItem(
-      STORAGE_KEYS.pedidosProveedor,
-      JSON.stringify(INITIAL_PEDIDOS_PROVEEDOR)
-    );
+    clearTandas();
   }, []);
 
   return (
@@ -342,7 +473,7 @@ export function StoreProvider({ children }) {
         productos,
         ventas,
         movimientosStock,
-        pedidosProveedor,
+        tandas,
         adminUser,
         loginAdmin,
         logoutAdmin,
@@ -350,9 +481,15 @@ export function StoreProvider({ children }) {
         toggleProductActive,
         createProduct,
         registerSale,
-        addSupplierOrder,
-        updateSupplierOrderStatus,
-        deleteSupplierOrder,
+        createTanda,
+        updateTandaName,
+        updateTandaStatus,
+        archiveTanda,
+        deleteTanda,
+        saveClientOrderInTanda,
+        toggleClientDelivered,
+        removeClientItemFromTanda,
+        removeClientOrderFromTanda,
         resetDemoData,
       }}
     >

@@ -52,7 +52,7 @@ export default function CatalogPage() {
     <div className="flex min-h-screen flex-col bg-white text-[#111827]">
       {/* Barra superior sobria */}
       <div className="bg-[#1E293B] px-4 py-1.5 text-center text-[11px] font-medium tracking-wide text-slate-200">
-        INDUMENTARIA CLÁSICA Y DE TRABAJO · VENTAS POR MENOR Y MAYORISTA
+        INDUMENTARIA CLÁSICA Y DE TRABAJO · VENTAS POR MENOR Y MAYOR
       </div>
 
       {/* Header Principal */}

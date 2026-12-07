@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import {
   ClipboardList,
   Plus,
@@ -6,24 +6,37 @@ import {
   Copy,
   Check,
   Truck,
+  Users,
+  CheckCircle2,
+  Clock,
+  Pencil,
+  Archive,
+  History,
+  X,
+  UserPlus,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatARS, formatDateTime } from '../../utils/format';
 import { getProductColors } from '../../utils/productHelpers';
-
-const ORDER_STATUSES = [
-  'Pendiente',
-  'Pedido al proveedor',
-  'Recibido/Entregado',
-];
+import {
+  TANDA_ESTADOS,
+  groupTandaItemsForSupplier,
+  buildSupplierWhatsAppText,
+} from '../../services/tandasService';
 
 export default function SupplierOrdersTab() {
   const {
     productos,
-    pedidosProveedor,
-    addSupplierOrder,
-    updateSupplierOrderStatus,
-    deleteSupplierOrder,
+    tandas,
+    createTanda,
+    updateTandaName,
+    updateTandaStatus,
+    archiveTanda,
+    deleteTanda,
+    saveClientOrderInTanda,
+    toggleClientDelivered,
+    removeClientItemFromTanda,
+    removeClientOrderFromTanda,
   } = useStore();
 
   const activeProducts = useMemo(
@@ -31,7 +44,51 @@ export default function SupplierOrdersTab() {
     [productos]
   );
 
-  // Estado del formulario
+  // Tanda abierta actual (si existe)
+  const openTanda = useMemo(
+    () => tandas.find((t) => t.estado === 'Abierta' && !t.archivada) || null,
+    [tandas]
+  );
+
+  // Tanda seleccionada para ver/operar
+  const [selectedTandaId, setSelectedTandaId] = useState(() => {
+    const firstActive =
+      tandas.find((t) => t.estado === 'Abierta' && !t.archivada) ||
+      tandas.find((t) => !t.archivada) ||
+      tandas[0];
+    return firstActive?.id || null;
+  });
+
+  // Mantener selección válida si cambian las tandas
+  useEffect(() => {
+    if (selectedTandaId && tandas.some((t) => t.id === selectedTandaId)) {
+      return;
+    }
+    const fallback =
+      tandas.find((t) => t.estado === 'Abierta' && !t.archivada) ||
+      tandas.find((t) => !t.archivada) ||
+      tandas[0] ||
+      null;
+    setSelectedTandaId(fallback?.id || null);
+  }, [tandas, selectedTandaId]);
+
+  const selectedTanda = useMemo(
+    () => tandas.find((t) => t.id === selectedTandaId) || null,
+    [tandas, selectedTandaId]
+  );
+
+  // Sub-pestaña interna de la tanda: 'proveedor' | 'clientes'
+  const [innerTab, setInnerTab] = useState('proveedor');
+
+  // Edición de nombre de tanda
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
+
+  // Copiado al portapapeles
+  const [copied, setCopied] = useState(false);
+
+  // --- Estado del formulario de carga rápida por cliente ---
+  const clientInputRef = useRef(null);
   const [clienteNombre, setClienteNombre] = useState('');
   const [selectedProdId, setSelectedProdId] = useState(
     activeProducts[0]?.id || ''
@@ -59,9 +116,8 @@ export default function SupplierOrdersTab() {
     activeColor?.variantes[0];
 
   const [cantidad, setCantidad] = useState(1);
-  const [estado, setEstado] = useState('Pendiente');
-  const [statusFilter, setStatusFilter] = useState('Todos');
-  const [copied, setCopied] = useState(false);
+  const [draftItems, setDraftItems] = useState([]);
+  const [formFeedback, setFormFeedback] = useState('');
 
   useEffect(() => {
     if (colors.length > 0 && !colors.some((c) => c.color === selectedColorName)) {
@@ -80,87 +136,120 @@ export default function SupplierOrdersTab() {
     }
   }, [activeColor, selectedVariantId]);
 
-  const previewCostUnit = activeVariant?.costo || 0;
-  const previewSubtotal = previewCostUnit * Math.max(1, Number(cantidad) || 1);
+  // Limpiar edición de nombre al cambiar de tanda
+  useEffect(() => {
+    setEditingName(false);
+    setFormFeedback('');
+  }, [selectedTandaId]);
 
-  const handleAddOrder = (e) => {
-    e.preventDefault();
-    if (!clienteNombre.trim() || !selectedProduct || !activeVariant) return;
-
-    addSupplierOrder({
-      cliente_nombre: clienteNombre,
-      producto_id: selectedProduct.id,
-      producto_nombre: selectedProduct.nombre,
-      variante_id: activeVariant.id,
-      color: activeVariant.color,
-      talle: activeVariant.talle,
-      cantidad: Number(cantidad) || 1,
-      costo_unitario: activeVariant.costo,
-      estado,
-    });
-
-    setClienteNombre('');
-    setCantidad(1);
-    setEstado('Pendiente');
+  const handleCreateNewTanda = () => {
+    const created = createTanda();
+    if (created) {
+      setSelectedTandaId(created.id);
+      setInnerTab('proveedor');
+    }
   };
 
-  // Resumen agrupado de pedidos Pendientes por Producto + Color + Talle
-  const pendingSummary = useMemo(() => {
-    const map = new Map();
-    pedidosProveedor
-      .filter((o) => o.estado === 'Pendiente')
-      .forEach((o) => {
-        const key = `${o.producto_nombre}||${o.color}||${o.talle}`;
-        if (!map.has(key)) {
-          map.set(key, {
-            key,
-            producto_nombre: o.producto_nombre,
-            color: o.color,
-            talle: o.talle,
-            cantidad: 0,
-            costo_unitario: o.costo_unitario,
-            subtotal_costo: 0,
-          });
-        }
-        const entry = map.get(key);
-        entry.cantidad += o.cantidad;
-        entry.subtotal_costo += o.subtotal_costo;
-      });
-    return Array.from(map.values()).sort((a, b) =>
-      a.producto_nombre.localeCompare(b.producto_nombre)
-    );
-  }, [pedidosProveedor]);
+  const handleStartEditName = () => {
+    if (!selectedTanda) return;
+    setNameDraft(selectedTanda.nombre);
+    setEditingName(true);
+  };
 
-  const totalPendingUnits = pendingSummary.reduce(
-    (sum, item) => sum + item.cantidad,
+  const handleSaveName = (e) => {
+    e.preventDefault();
+    if (!selectedTanda || !nameDraft.trim()) return;
+    updateTandaName(selectedTanda.id, nameDraft);
+    setEditingName(false);
+  };
+
+  const handleAddDraftItem = (e) => {
+    e.preventDefault();
+    if (!selectedProduct || !activeVariant) return;
+    const qty = Math.max(1, Number(cantidad) || 1);
+    setFormFeedback('');
+
+    setDraftItems((prev) => {
+      const sameIdx = prev.findIndex(
+        (it) =>
+          it.productoId === selectedProduct.id &&
+          it.color === activeVariant.color &&
+          it.talle === activeVariant.talle
+      );
+      if (sameIdx !== -1) {
+        return prev.map((it, idx) =>
+          idx === sameIdx ? { ...it, cantidad: it.cantidad + qty } : it
+        );
+      }
+      return [
+        ...prev,
+        {
+          uid: `${Date.now()}-${Math.random()}`,
+          productoId: selectedProduct.id,
+          nombreProducto: selectedProduct.nombre,
+          color: activeVariant.color,
+          talle: activeVariant.talle,
+          cantidad: qty,
+          costoUnitario: activeVariant.costo,
+        },
+      ];
+    });
+    setCantidad(1);
+  };
+
+  const handleRemoveDraftItem = (uid) => {
+    setDraftItems((prev) => prev.filter((it) => it.uid !== uid));
+  };
+
+  const handleSaveClientOrder = () => {
+    if (!selectedTanda || selectedTanda.estado !== 'Abierta') return;
+    const cleanName = clienteNombre.trim();
+    if (!cleanName || draftItems.length === 0) return;
+
+    saveClientOrderInTanda(selectedTanda.id, cleanName, draftItems);
+    setFormFeedback(`Pedido guardado para ${cleanName}.`);
+    setClienteNombre('');
+    setDraftItems([]);
+    setCantidad(1);
+  };
+
+  const handlePrefillClient = (name) => {
+    setClienteNombre(name);
+    setFormFeedback('');
+    clientInputRef.current?.focus();
+    clientInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  // Cálculos de la tanda seleccionada (SOLO cantidades y costo al proveedor)
+  const groupedItems = useMemo(
+    () => groupTandaItemsForSupplier(selectedTanda),
+    [selectedTanda]
+  );
+
+  const totalUnidadesTanda = useMemo(
+    () => groupedItems.reduce((sum, it) => sum + it.cantidad, 0),
+    [groupedItems]
+  );
+
+  const totalCostoTanda = useMemo(
+    () => groupedItems.reduce((sum, it) => sum + it.subtotalCosto, 0),
+    [groupedItems]
+  );
+
+  const deliveredCount = useMemo(() => {
+    if (!selectedTanda) return 0;
+    return selectedTanda.pedidosClientes.filter((pc) => pc.entregado).length;
+  }, [selectedTanda]);
+
+  const draftTotalUnits = draftItems.reduce((sum, it) => sum + it.cantidad, 0);
+  const draftTotalCost = draftItems.reduce(
+    (sum, it) => sum + it.cantidad * it.costoUnitario,
     0
   );
-  const totalPendingCost = pendingSummary.reduce(
-    (sum, item) => sum + item.subtotal_costo,
-    0
-  );
-
-  const filteredOrders = useMemo(() => {
-    if (statusFilter === 'Todos') return pedidosProveedor;
-    return pedidosProveedor.filter((o) => o.estado === statusFilter);
-  }, [pedidosProveedor, statusFilter]);
 
   const handleCopyForSupplier = async () => {
-    if (pendingSummary.length === 0) return;
-
-    const lines = [
-      'Hola! Te paso el pedido de SC Indumentaria:',
-      '',
-      ...pendingSummary.map(
-        (item) =>
-          `• ${item.cantidad}x ${item.producto_nombre} — Color: ${item.color} — Talle: ${item.talle}`
-      ),
-      '',
-      `Total prendas/cajas: ${totalPendingUnits}`,
-    ];
-
-    const text = lines.join('\n');
-
+    if (!selectedTanda || groupedItems.length === 0) return;
+    const text = buildSupplierWhatsAppText(selectedTanda, groupedItems);
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -171,333 +260,805 @@ export default function SupplierOrdersTab() {
       document.execCommand('copy');
       document.body.removeChild(textarea);
     }
-
     setCopied(true);
     setTimeout(() => setCopied(false), 2500);
   };
 
-  const getStatusBadgeStyle = (st) => {
-    if (st === 'Pendiente') return 'bg-amber-100 text-amber-800 border-amber-200';
-    if (st === 'Pedido al proveedor')
-      return 'bg-sky-100 text-sky-800 border-sky-200';
-    return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+  const getEstadoStyle = (estado) => {
+    if (estado === 'Abierta') {
+      return 'border-amber-200 bg-amber-100 text-amber-800';
+    }
+    if (estado === 'Pedida al proveedor') {
+      return 'border-sky-200 bg-sky-100 text-sky-800';
+    }
+    return 'border-emerald-200 bg-emerald-100 text-emerald-800';
   };
+
+  const isTandaEditable =
+    selectedTanda &&
+    selectedTanda.estado === 'Abierta' &&
+    !selectedTanda.archivada;
 
   return (
     <div className="space-y-5">
-      <div>
-        <h2 className="text-base font-bold text-[#111827] sm:text-lg">
-          Pedidos al Proveedor
-        </h2>
-        <p className="text-xs text-slate-500">
-          Registrá los encargos de clientes, controlá su estado y copiá el
-          resumen agrupado listo para enviar al proveedor por WhatsApp.
-        </p>
-      </div>
+      {/* Encabezado de sección + botón Nueva Tanda */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-base font-bold text-[#111827] sm:text-lg">
+            Pedidos al Proveedor (por Tandas)
+          </h2>
+          <p className="text-xs text-slate-500">
+            Agrupá encargos de clientes en tandas para pasar un solo pedido al
+            proveedor y controlar el costo total y las entregas.
+          </p>
+        </div>
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Formulario nuevo pedido */}
-        <form
-          onSubmit={handleAddOrder}
-          className="space-y-3.5 rounded-lg border border-slate-200 bg-white p-4 sm:p-5 lg:col-span-6"
-        >
-          <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
-            <ClipboardList className="h-4 w-4 text-[#1E293B]" />
-            Cargar Pedido de Cliente
-          </h3>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700">
-              Nombre del cliente *
-            </label>
-            <input
-              type="text"
-              required
-              value={clienteNombre}
-              onChange={(e) => setClienteNombre(e.target.value)}
-              placeholder="Ej. Juan Pérez / Taller San Martín"
-              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-[#111827] focus:border-[#1E293B] focus:outline-none"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700">
-                Producto
-              </label>
-              <select
-                value={selectedProduct?.id || ''}
-                onChange={(e) => setSelectedProdId(Number(e.target.value))}
-                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#1E293B] focus:outline-none"
-              >
-                {activeProducts.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.nombre}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                Color
-              </label>
-              <select
-                value={activeColor?.color || ''}
-                onChange={(e) => setSelectedColorName(e.target.value)}
-                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#1E293B] focus:outline-none"
-              >
-                {colors.map((c) => (
-                  <option key={c.color} value={c.color}>
-                    {c.color}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                Talle
-              </label>
-              <select
-                value={activeVariant?.id || ''}
-                onChange={(e) => setSelectedVariantId(Number(e.target.value))}
-                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#1E293B] focus:outline-none"
-              >
-                {activeColor?.variantes.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.talle}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                Cantidad
-              </label>
-              <input
-                type="number"
-                min="1"
-                required
-                value={cantidad}
-                onChange={(e) => setCantidad(e.target.value)}
-                className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold focus:border-[#1E293B] focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                Estado inicial
-              </label>
-              <select
-                value={estado}
-                onChange={(e) => setEstado(e.target.value)}
-                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#1E293B] focus:outline-none"
-              >
-                {ORDER_STATUSES.map((st) => (
-                  <option key={st} value={st}>
-                    {st}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between rounded-md bg-[#F5F5F5] px-3.5 py-2.5 text-xs">
-            <span className="text-slate-600">
-              Costo unitario: <strong>{formatARS(previewCostUnit)}</strong>
-            </span>
-            <span className="font-bold text-[#111827]">
-              Subtotal costo: {formatARS(previewSubtotal)}
-            </span>
-          </div>
-
+        {!openTanda && (
           <button
-            type="submit"
-            className="flex w-full items-center justify-center gap-1.5 rounded-md bg-[#1E293B] px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-white transition hover:bg-[#111827]"
+            type="button"
+            onClick={handleCreateNewTanda}
+            className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#1E293B] px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-white shadow-xs transition hover:bg-[#111827]"
           >
             <Plus className="h-4 w-4" />
-            Agregar Pedido
+            Nueva Tanda de Pedido
           </button>
-        </form>
-
-        {/* Resumen agrupado de pendientes para el proveedor */}
-        <div className="flex flex-col justify-between rounded-lg border border-slate-200 bg-white p-4 sm:p-5 lg:col-span-6">
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
-              <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
-                <Truck className="h-4 w-4 text-[#1E293B]" />
-                Resumen Agrupado (Pendientes)
-              </h3>
-              <button
-                type="button"
-                disabled={pendingSummary.length === 0}
-                onClick={handleCopyForSupplier}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
-                  copied
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-[#1E293B] text-white hover:bg-[#111827] disabled:cursor-not-allowed disabled:bg-slate-300'
-                }`}
-              >
-                {copied ? (
-                  <>
-                    <Check className="h-3.5 w-3.5" />
-                    ¡Lista copiada!
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" />
-                    Copiar lista para proveedor
-                  </>
-                )}
-              </button>
-            </div>
-
-            {pendingSummary.length === 0 ? (
-              <div className="py-12 text-center text-xs text-slate-400">
-                No hay pedidos en estado <strong>Pendiente</strong> para agrupar.
-              </div>
-            ) : (
-              <ul className="mt-2 divide-y divide-slate-100">
-                {pendingSummary.map((item) => (
-                  <li
-                    key={item.key}
-                    className="flex items-center justify-between gap-3 py-2.5 text-xs"
-                  >
-                    <div>
-                      <span className="font-bold text-[#111827]">
-                        {item.cantidad}× {item.producto_nombre}
-                      </span>
-                      <p className="text-slate-500">
-                        Color: {item.color} · Talle: {item.talle}
-                      </p>
-                    </div>
-                    <span className="shrink-0 font-mono font-bold text-[#1E293B]">
-                      {formatARS(item.subtotal_costo)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <div className="mt-4 rounded-md bg-[#1E293B] p-3.5 text-white">
-            <div className="flex items-center justify-between text-xs text-slate-300">
-              <span>Total unidades pendientes</span>
-              <span className="font-bold text-white">{totalPendingUnits} u.</span>
-            </div>
-            <div className="mt-1.5 flex items-baseline justify-between border-t border-slate-700 pt-2">
-              <span className="text-xs font-semibold uppercase tracking-wide text-slate-200">
-                Total a pagar al proveedor
-              </span>
-              <span className="text-xl font-extrabold">
-                {formatARS(totalPendingCost)}
-              </span>
-            </div>
-          </div>
-        </div>
+        )}
       </div>
 
-      {/* Tabla de todos los pedidos cargados */}
-      <div className="rounded-lg border border-slate-200 bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-4">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-            Listado de Pedidos ({pedidosProveedor.length})
-          </h3>
-          <div className="flex flex-wrap gap-1.5">
-            {['Todos', ...ORDER_STATUSES].map((opt) => (
-              <button
-                key={opt}
-                type="button"
-                onClick={() => setStatusFilter(opt)}
-                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
-                  statusFilter === opt
-                    ? 'bg-[#1E293B] text-white'
-                    : 'bg-[#F5F5F5] text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                {opt}
-              </button>
-            ))}
-          </div>
+      {/* Estado vacío si todavía no existe ninguna tanda */}
+      {!selectedTanda ? (
+        <div className="rounded-lg border border-dashed border-slate-300 bg-white py-14 text-center">
+          <ClipboardList className="mx-auto h-9 w-9 text-slate-300" />
+          <p className="mt-3 text-sm font-bold text-[#111827]">
+            Todavía no creaste ninguna tanda de pedido
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            Creá tu primera tanda abierta para empezar a cargar pedidos de
+            clientes y armar la lista para el proveedor.
+          </p>
+          <button
+            type="button"
+            onClick={handleCreateNewTanda}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-[#1E293B] px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-white transition hover:bg-[#111827]"
+          >
+            <Plus className="h-4 w-4" />
+            Nueva Tanda de Pedido
+          </button>
         </div>
-
-        {filteredOrders.length === 0 ? (
-          <div className="py-12 text-center text-xs text-slate-400">
-            No hay pedidos registrados para este filtro.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-[#F5F5F5] text-[11px] uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="px-4 py-2.5">Fecha</th>
-                  <th className="px-3 py-2.5">Cliente</th>
-                  <th className="px-3 py-2.5">Artículo · Variante</th>
-                  <th className="px-3 py-2.5 text-right">Cant.</th>
-                  <th className="px-3 py-2.5 text-right">Subtotal Costo</th>
-                  <th className="px-3 py-2.5">Estado</th>
-                  <th className="px-4 py-2.5 text-right">Acción</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 bg-white">
-                {filteredOrders.map((order) => (
-                  <tr key={order.id} className="hover:bg-slate-50">
-                    <td className="whitespace-nowrap px-4 py-3 text-slate-500">
-                      {formatDateTime(order.fecha)}
-                    </td>
-                    <td className="px-3 py-3 font-semibold text-[#111827]">
-                      {order.cliente_nombre}
-                    </td>
-                    <td className="px-3 py-3">
-                      <span className="font-semibold text-[#111827]">
-                        {order.producto_nombre}
-                      </span>
-                      <span className="block text-[11px] text-slate-500">
-                        {order.color} · Talle {order.talle}
-                      </span>
-                    </td>
-                    <td className="px-3 py-3 text-right font-bold text-[#111827]">
-                      {order.cantidad}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-3 text-right font-mono font-semibold text-[#1E293B]">
-                      {formatARS(order.subtotal_costo)}
-                    </td>
-                    <td className="px-3 py-3">
-                      <select
-                        value={order.estado}
-                        onChange={(e) =>
-                          updateSupplierOrderStatus(order.id, e.target.value)
-                        }
-                        className={`rounded-md border px-2 py-1 text-[11px] font-semibold focus:outline-none ${getStatusBadgeStyle(
-                          order.estado
-                        )}`}
+      ) : (
+        <>
+          {/* Tarjeta cabecera de la Tanda seleccionada */}
+          <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  {editingName ? (
+                    <form
+                      onSubmit={handleSaveName}
+                      className="flex items-center gap-1.5"
+                    >
+                      <input
+                        type="text"
+                        autoFocus
+                        value={nameDraft}
+                        onChange={(e) => setNameDraft(e.target.value)}
+                        className="rounded-md border border-[#1E293B] px-2.5 py-1 text-sm font-bold text-[#111827] focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        className="rounded-md bg-[#1E293B] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#111827]"
                       >
-                        {ORDER_STATUSES.map((st) => (
-                          <option key={st} value={st} className="bg-white text-[#111827]">
-                            {st}
+                        Guardar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingName(false)}
+                        className="rounded-md border border-slate-300 px-2 py-1 text-xs text-slate-600 hover:bg-slate-50"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </form>
+                  ) : (
+                    <>
+                      <h3 className="text-base font-extrabold text-[#111827] sm:text-lg">
+                        {selectedTanda.nombre}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={handleStartEditName}
+                        title="Renombrar tanda"
+                        className="rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-[#111827]"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    </>
+                  )}
+
+                  <span
+                    className={`rounded-sm border px-2 py-0.5 text-[11px] font-bold ${getEstadoStyle(
+                      selectedTanda.estado
+                    )}`}
+                  >
+                    {selectedTanda.estado}
+                  </span>
+
+                  {selectedTanda.archivada && (
+                    <span className="rounded-sm bg-slate-200 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-600">
+                      Archivada
+                    </span>
+                  )}
+                </div>
+
+                <p className="text-xs text-slate-500">
+                  Creada el {formatDateTime(selectedTanda.fechaCreacion)} ·{' '}
+                  <strong className="text-[#111827]">
+                    {selectedTanda.pedidosClientes.length}
+                  </strong>{' '}
+                  {selectedTanda.pedidosClientes.length === 1
+                    ? 'cliente'
+                    : 'clientes'}{' '}
+                  ·{' '}
+                  <strong className="text-[#111827]">
+                    {totalUnidadesTanda} u.
+                  </strong>{' '}
+                  · Costo proveedor:{' '}
+                  <strong className="text-[#1E293B]">
+                    {formatARS(totalCostoTanda)}
+                  </strong>
+                </p>
+              </div>
+
+              {/* Controles de estado de la tanda */}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-md border border-slate-200 bg-[#F5F5F5] p-1">
+                  {TANDA_ESTADOS.map((est) => {
+                    const isCurrent = selectedTanda.estado === est;
+                    return (
+                      <button
+                        key={est}
+                        type="button"
+                        onClick={() => updateTandaStatus(selectedTanda.id, est)}
+                        className={`rounded px-2.5 py-1 text-[11px] font-semibold transition ${
+                          isCurrent
+                            ? 'bg-[#1E293B] text-white shadow-xs'
+                            : 'text-slate-600 hover:text-[#111827]'
+                        }`}
+                      >
+                        {est}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {selectedTanda.estado === 'Recibida' &&
+                  !selectedTanda.archivada && (
+                    <button
+                      type="button"
+                      onClick={() => archiveTanda(selectedTanda.id)}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                    >
+                      <Archive className="h-3.5 w-3.5" />
+                      Archivar
+                    </button>
+                  )}
+              </div>
+            </div>
+          </div>
+
+          {/* Carga rápida por cliente (solo cuando la tanda está Abierta) */}
+          {isTandaEditable && (
+            <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
+                  <UserPlus className="h-4 w-4 text-[#1E293B]" />
+                  Carga Rápida de Pedido por Cliente
+                </h4>
+                {formFeedback && (
+                  <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    {formFeedback}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                {/* Izquierda: cliente + selector de prenda */}
+                <form
+                  onSubmit={handleAddDraftItem}
+                  className="space-y-3 lg:col-span-7"
+                >
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      1. Nombre del cliente *
+                    </label>
+                    <input
+                      ref={clientInputRef}
+                      type="text"
+                      list="clientes-tanda-list"
+                      value={clienteNombre}
+                      onChange={(e) => setClienteNombre(e.target.value)}
+                      placeholder="Ej. Juan Pérez / Taller San Martín"
+                      className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-[#111827] focus:border-[#1E293B] focus:outline-none"
+                    />
+                    <datalist id="clientes-tanda-list">
+                      {selectedTanda.pedidosClientes.map((pc) => (
+                        <option key={pc.id} value={pc.cliente} />
+                      ))}
+                    </datalist>
+
+                    {selectedTanda.pedidosClientes.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] text-slate-400">
+                          Sumar a existente:
+                        </span>
+                        {selectedTanda.pedidosClientes.map((pc) => (
+                          <button
+                            key={pc.id}
+                            type="button"
+                            onClick={() => setClienteNombre(pc.cliente)}
+                            className="rounded bg-[#F5F5F5] px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-200"
+                          >
+                            {pc.cliente}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2">
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        2. Producto (costo automático)
+                      </label>
+                      <select
+                        value={selectedProduct?.id || ''}
+                        onChange={(e) =>
+                          setSelectedProdId(Number(e.target.value))
+                        }
+                        className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#1E293B] focus:outline-none"
+                      >
+                        {activeProducts.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.nombre} — Costo:{' '}
+                            {formatARS(p.variantes[0]?.costo || 0)}
                           </option>
                         ))}
                       </select>
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => deleteSupplierOrder(order.id)}
-                        aria-label="Eliminar pedido"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 text-slate-400 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Color
+                      </label>
+                      <select
+                        value={activeColor?.color || ''}
+                        onChange={(e) => setSelectedColorName(e.target.value)}
+                        className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#1E293B] focus:outline-none"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                        {colors.map((c) => (
+                          <option key={c.color} value={c.color}>
+                            {c.color}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Talle
+                        </label>
+                        <select
+                          value={activeVariant?.id || ''}
+                          onChange={(e) =>
+                            setSelectedVariantId(Number(e.target.value))
+                          }
+                          className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm text-[#111827] focus:border-[#1E293B] focus:outline-none"
+                        >
+                          {activeColor?.variantes.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.talle}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Cantidad
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          required
+                          value={cantidad}
+                          onChange={(e) => setCantidad(e.target.value)}
+                          className="mt-1 w-full rounded-md border border-slate-300 px-2.5 py-2 text-sm font-bold text-[#111827] focus:border-[#1E293B] focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[#1E293B] bg-[#F5F5F5] px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#1E293B] transition hover:bg-[#1E293B] hover:text-white"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Agregar prenda (
+                    {formatARS(
+                      (activeVariant?.costo || 0) *
+                        Math.max(1, Number(cantidad) || 1)
+                    )}
+                    )
+                  </button>
+                </form>
+
+                {/* Derecha: lista temporal del cliente actual */}
+                <div className="flex flex-col justify-between rounded-md border border-slate-200 bg-[#F5F5F5]/70 p-3.5 lg:col-span-5">
+                  <div>
+                    <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                        Prendas del cliente actual
+                      </span>
+                      <span className="text-xs font-semibold text-slate-500">
+                        {draftTotalUnits} u.
+                      </span>
+                    </div>
+
+                    {draftItems.length === 0 ? (
+                      <p className="py-8 text-center text-xs text-slate-400">
+                        Agregá una o más prendas con el botón de la izquierda.
+                      </p>
+                    ) : (
+                      <ul className="divide-y divide-slate-200 py-1">
+                        {draftItems.map((it) => (
+                          <li
+                            key={it.uid}
+                            className="flex items-center justify-between gap-2 py-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate font-bold text-[#111827]">
+                                {it.cantidad}× {it.nombreProducto}
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                {it.color} · Talle {it.talle} · Costo:{' '}
+                                {formatARS(it.costoUnitario * it.cantidad)}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveDraftItem(it.uid)}
+                              aria-label="Quitar prenda"
+                              className="shrink-0 rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
+                  <div className="mt-3 space-y-2.5 border-t border-slate-200 pt-3">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-slate-600">
+                        Subtotal costo proveedor
+                      </span>
+                      <span className="font-mono text-sm font-extrabold text-[#111827]">
+                        {formatARS(draftTotalCost)}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!clienteNombre.trim() || draftItems.length === 0}
+                      onClick={handleSaveClientOrder}
+                      className="w-full rounded-md bg-[#111827] px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-white transition hover:bg-[#1E293B] disabled:cursor-not-allowed disabled:bg-slate-300"
+                    >
+                      Guardar pedido del cliente
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Doble vista automática dentro de la Tanda */}
+          <div className="rounded-lg border border-slate-200 bg-white">
+            {/* Tabs A y B */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 pt-3">
+              <div className="flex gap-4 overflow-x-auto">
+                <button
+                  type="button"
+                  onClick={() => setInnerTab('proveedor')}
+                  className={`flex shrink-0 items-center gap-1.5 border-b-2 pb-3 text-xs font-bold uppercase tracking-wider transition ${
+                    innerTab === 'proveedor'
+                      ? 'border-[#1E293B] text-[#111827]'
+                      : 'border-transparent text-slate-500 hover:text-[#111827]'
+                  }`}
+                >
+                  <Truck className="h-4 w-4" />
+                  Resumen para el Proveedor ({groupedItems.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInnerTab('clientes')}
+                  className={`flex shrink-0 items-center gap-1.5 border-b-2 pb-3 text-xs font-bold uppercase tracking-wider transition ${
+                    innerTab === 'clientes'
+                      ? 'border-[#1E293B] text-[#111827]'
+                      : 'border-transparent text-slate-500 hover:text-[#111827]'
+                  }`}
+                >
+                  <Users className="h-4 w-4" />
+                  Detalle por Cliente ({selectedTanda.pedidosClientes.length})
+                </button>
+              </div>
+
+              {innerTab === 'proveedor' && (
+                <div className="pb-2.5">
+                  <button
+                    type="button"
+                    disabled={groupedItems.length === 0}
+                    onClick={handleCopyForSupplier}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition ${
+                      copied
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-[#1E293B] text-white hover:bg-[#111827] disabled:cursor-not-allowed disabled:bg-slate-300'
+                    }`}
+                  >
+                    {copied ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" />
+                        ¡Lista copiada para WhatsApp!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        Copiar lista para proveedor
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Pestaña A: Resumen para el Proveedor (Agrupado) */}
+            {innerTab === 'proveedor' && (
+              <div className="p-4 sm:p-5">
+                {groupedItems.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-slate-400">
+                    Todavía no hay prendas cargadas en esta tanda.
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {/* Resumen destacado arriba */}
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="rounded-md border border-slate-200 bg-[#F5F5F5] p-3.5">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                          Total de unidades
+                        </span>
+                        <p className="mt-1 text-2xl font-extrabold text-[#111827]">
+                          {totalUnidadesTanda}{' '}
+                          <span className="text-sm font-semibold text-slate-500">
+                            {totalUnidadesTanda === 1 ? 'unidad' : 'unidades'}
+                          </span>
+                        </p>
+                      </div>
+                      <div className="rounded-md bg-[#1E293B] p-3.5 text-white">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                          Costo total a pagar al proveedor
+                        </span>
+                        <p className="mt-1 text-2xl font-extrabold">
+                          {formatARS(totalCostoTanda)}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Tabla agrupada */}
+                    <div className="overflow-x-auto rounded-md border border-slate-200">
+                      <table className="w-full text-left text-xs">
+                        <thead className="border-b border-slate-200 bg-[#F5F5F5] text-[11px] uppercase tracking-wider text-slate-500">
+                          <tr>
+                            <th className="px-4 py-2.5">Producto</th>
+                            <th className="px-3 py-2.5">Color</th>
+                            <th className="px-3 py-2.5">Talle</th>
+                            <th className="px-3 py-2.5 text-right">
+                              Cantidad total
+                            </th>
+                            <th className="px-3 py-2.5 text-right">
+                              Costo unit.
+                            </th>
+                            <th className="px-4 py-2.5 text-right">
+                              Subtotal costo
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200 bg-white">
+                          {groupedItems.map((row) => (
+                            <tr key={row.key} className="hover:bg-slate-50">
+                              <td className="px-4 py-3 font-semibold text-[#111827]">
+                                {row.nombreProducto}
+                              </td>
+                              <td className="px-3 py-3 text-slate-700">
+                                {row.color}
+                              </td>
+                              <td className="px-3 py-3 font-semibold text-[#111827]">
+                                {row.talle}
+                              </td>
+                              <td className="px-3 py-3 text-right font-mono text-sm font-extrabold text-[#111827]">
+                                {row.cantidad}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-3 text-right font-mono text-slate-600">
+                                {formatARS(row.costoUnitario)}
+                              </td>
+                              <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-bold text-[#1E293B]">
+                                {formatARS(row.subtotalCosto)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Pestaña B: Detalle por Cliente (Para repartir) */}
+            {innerTab === 'clientes' && (
+              <div className="p-4 sm:p-5">
+                {selectedTanda.pedidosClientes.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-slate-400">
+                    Todavía no hay clientes cargados en esta tanda.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between text-xs text-slate-500">
+                      <span>
+                        Entregas:{' '}
+                        <strong className="text-[#111827]">
+                          {deliveredCount} de{' '}
+                          {selectedTanda.pedidosClientes.length}
+                        </strong>{' '}
+                        clientes entregados
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      {selectedTanda.pedidosClientes.map((pc) => {
+                        const clientUnits = pc.items.reduce(
+                          (sum, it) => sum + it.cantidad,
+                          0
+                        );
+                        return (
+                          <div
+                            key={pc.id}
+                            className={`rounded-lg border p-4 transition ${
+                              pc.entregado
+                                ? 'border-emerald-200 bg-emerald-50/40'
+                                : 'border-slate-200 bg-white'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
+                              <div>
+                                <h4
+                                  className={`text-sm font-bold ${
+                                    pc.entregado
+                                      ? 'text-slate-500 line-through'
+                                      : 'text-[#111827]'
+                                  }`}
+                                >
+                                  {pc.cliente}
+                                </h4>
+                                <p className="text-[11px] text-slate-500">
+                                  {clientUnits}{' '}
+                                  {clientUnits === 1 ? 'unidad' : 'unidades'}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    toggleClientDelivered(
+                                      selectedTanda.id,
+                                      pc.id
+                                    )
+                                  }
+                                  className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition ${
+                                    pc.entregado
+                                      ? 'border-emerald-300 bg-emerald-600 text-white hover:bg-emerald-700'
+                                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  {pc.entregado ? (
+                                    <>
+                                      <CheckCircle2 className="h-3.5 w-3.5" />
+                                      Entregado
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Clock className="h-3.5 w-3.5" />
+                                      Pendiente
+                                    </>
+                                  )}
+                                </button>
+
+                                {isTandaEditable && (
+                                  <button
+                                    type="button"
+                                    title="Eliminar pedido del cliente"
+                                    onClick={() =>
+                                      removeClientOrderFromTanda(
+                                        selectedTanda.id,
+                                        pc.id
+                                      )
+                                    }
+                                    className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            <ul className="mt-2.5 divide-y divide-slate-100">
+                              {pc.items.map((item) => (
+                                <li
+                                  key={item.id}
+                                  className="flex items-center justify-between gap-2 py-1.5 text-xs"
+                                >
+                                  <div>
+                                    <span className="font-semibold text-[#111827]">
+                                      {item.nombreProducto}
+                                    </span>
+                                    <span className="ml-1.5 text-slate-500">
+                                      · {item.color} · Talle {item.talle}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <span className="rounded bg-[#F5F5F5] px-2 py-0.5 font-mono font-bold text-[#111827]">
+                                      × {item.cantidad}
+                                    </span>
+                                    {isTandaEditable && (
+                                      <button
+                                        type="button"
+                                        title="Quitar ítem"
+                                        onClick={() =>
+                                          removeClientItemFromTanda(
+                                            selectedTanda.id,
+                                            pc.id,
+                                            item.id
+                                          )
+                                        }
+                                        className="text-slate-400 hover:text-red-600"
+                                      >
+                                        <X className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                </li>
+                              ))}
+                            </ul>
+
+                            {isTandaEditable && (
+                              <div className="mt-2.5 border-t border-slate-100 pt-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handlePrefillClient(pc.cliente)
+                                  }
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1E293B] hover:underline"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                  Agregar más prendas a {pc.cliente}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-        )}
-      </div>
+
+          {/* Historial de Tandas */}
+          {tandas.length > 0 && (
+            <div className="rounded-lg border border-slate-200 bg-white">
+              <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+                <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
+                  <History className="h-4 w-4 text-[#1E293B]" />
+                  Historial de Tandas ({tandas.length})
+                </h3>
+              </div>
+
+              <div className="divide-y divide-slate-200">
+                {tandas.map((t) => {
+                  const isSelected = t.id === selectedTanda?.id;
+                  const tGrouped = groupTandaItemsForSupplier(t);
+                  const tUnits = tGrouped.reduce((s, it) => s + it.cantidad, 0);
+                  const tCost = tGrouped.reduce(
+                    (s, it) => s + it.subtotalCosto,
+                    0
+                  );
+
+                  return (
+                    <div
+                      key={t.id}
+                      onClick={() => setSelectedTandaId(t.id)}
+                      className={`flex cursor-pointer flex-wrap items-center justify-between gap-3 px-4 py-3 transition ${
+                        isSelected
+                          ? 'bg-[#F5F5F5]'
+                          : 'bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-bold text-[#111827] sm:text-sm">
+                            {t.nombre}
+                          </span>
+                          <span
+                            className={`rounded-sm border px-2 py-0.5 text-[10px] font-bold ${getEstadoStyle(
+                              t.estado
+                            )}`}
+                          >
+                            {t.estado}
+                          </span>
+                          {t.archivada && (
+                            <span className="rounded-sm bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                              Archivada
+                            </span>
+                          )}
+                          {isSelected && (
+                            <span className="rounded-sm bg-[#1E293B] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                              Viéndola ahora
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          {formatDateTime(t.fechaCreacion)} ·{' '}
+                          {t.pedidosClientes.length}{' '}
+                          {t.pedidosClientes.length === 1
+                            ? 'cliente'
+                            : 'clientes'}{' '}
+                          · {tUnits} u.
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <div className="text-right">
+                          <span className="block text-[10px] uppercase text-slate-400">
+                            Costo proveedor
+                          </span>
+                          <span className="font-mono text-xs font-bold text-[#111827] sm:text-sm">
+                            {formatARS(tCost)}
+                          </span>
+                        </div>
+                        {t.pedidosClientes.length === 0 && (
+                          <button
+                            type="button"
+                            title="Eliminar tanda vacía"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              deleteTanda(t.id);
+                            }}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }

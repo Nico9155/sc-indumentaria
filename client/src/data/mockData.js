@@ -159,7 +159,7 @@ export const INITIAL_PRODUCTOS = [
         { nombre: 'Verde', code: 'VER', hex: '#1F4D36', imagen_url: '/productos/chomba-pique-verde.jpg' },
       ],
       ['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL'],
-      { costo: 15400, precio_normal: 25000, precio_mayorista: 20000 }
+      { costo: 15400, precio_normal: 21900, precio_mayorista: 19000 }
     ),
   },
   {
@@ -254,7 +254,7 @@ export const INITIAL_PRODUCTOS = [
         { nombre: 'Negro', code: 'NEG', hex: '#111827', imagen_url: '/productos/guante-nitrilo-negro.jpg' },
       ],
       ['Talle único'],
-      { costo: 5500, precio_normal: 10000, precio_mayorista: 0 }
+      { costo: 5500, precio_normal: 9000, precio_mayorista: 0 }
     ),
   },
 ];
@@ -262,5 +262,3 @@ export const INITIAL_PRODUCTOS = [
 export const INITIAL_VENTAS = [];
 
 export const INITIAL_MOVIMIENTOS_STOCK = [];
-
-export const INITIAL_PEDIDOS_PROVEEDOR = [];
