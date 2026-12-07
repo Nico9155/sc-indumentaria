@@ -18,16 +18,23 @@ const allowedOrigins = String(env.CLIENT_URL || '')
   .map((url) => url.trim().replace(/\/+$/, ''))
   .filter(Boolean);
 
+// También permitir las URLs de preview/deploy propias del equipo en Vercel
+const VERCEL_TEAM_PREVIEW_REGEX =
+  /^https:\/\/sc-indumentaria(?:-[a-z0-9-]+)?-proyecto-indumentaria\.vercel\.app$/i;
+
 app.use(
   cors({
     origin(origin, callback) {
       // Permitir peticiones sin Origin (ej. navegador abriendo /api-docs, curl o GitHub Actions)
       if (!origin) return callback(null, true);
       const cleanOrigin = origin.replace(/\/+$/, '');
-      if (allowedOrigins.includes(cleanOrigin)) {
+      if (
+        allowedOrigins.includes(cleanOrigin) ||
+        VERCEL_TEAM_PREVIEW_REGEX.test(cleanOrigin)
+      ) {
         return callback(null, true);
       }
-      return callback(new Error(`Origen no permitido por CORS: ${origin}`));
+      return callback(null, false);
     },
     credentials: true,
   })
