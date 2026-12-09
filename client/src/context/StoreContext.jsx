@@ -1,11 +1,7 @@
-import { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import {
-  apiRequest,
-  clearLegacyDemoStorage,
-  getStoredTokens,
-  setStoredTokens,
-  clearStoredTokens,
-} from '../services/api';
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { apiRequest, clearLegacyDemoStorage } from '../services/api';
+import { fetchPublicCatalogFromSupabase } from '../services/catalogService';
 
 const DEFAULT_MEDIOS_PAGO = [
   { id: 1, nombre: 'Efectivo', activo: true },
@@ -14,6 +10,21 @@ const DEFAULT_MEDIOS_PAGO = [
   { id: 4, nombre: 'Tarjeta de Débito', activo: true },
   { id: 5, nombre: 'Tarjeta de Crédito', activo: true },
 ];
+
+function formatSupabaseAuthError(error) {
+  const msg = String(error?.message || '');
+  const lower = msg.toLowerCase();
+  if (lower.includes('invalid login credentials')) {
+    return 'Correo o contraseña incorrectos.';
+  }
+  if (lower.includes('email not confirmed')) {
+    return 'Debés confirmar tu correo electrónico antes de ingresar.';
+  }
+  if (lower.includes('too many requests') || lower.includes('rate limit')) {
+    return 'Demasiados intentos. Esperá unos segundos e intentá nuevamente.';
+  }
+  return msg || 'No se pudo iniciar sesión. Verificá tus datos.';
+}
 
 const StoreContext = createContext(null);
 
@@ -32,11 +43,21 @@ export function StoreProvider({ children }) {
   const [authLoading, setAuthLoading] = useState(true);
   const [adminDataLoading, setAdminDataLoading] = useState(false);
 
-  // Cargar catálogo público (sin precios de costo)
+  const authActionInProgressRef = useRef(false);
+  const verifiedAuthUserIdRef = useRef(null);
+
+  const resetAdminCollections = useCallback(() => {
+    setAdminUser(null);
+    setVentas([]);
+    setMovimientosStock([]);
+    setTandas([]);
+  }, []);
+
+  // Cargar catálogo público directo desde Supabase (sin pasar por Express ni exponer costos)
   const fetchPublicCatalog = useCallback(async () => {
     try {
       setCatalogError(null);
-      const data = await apiRequest('/api/productos');
+      const data = await fetchPublicCatalogFromSupabase();
       setCategorias(data.categorias || []);
       setProductos(data.productos || []);
     } catch (err) {
@@ -46,7 +67,7 @@ export function StoreProvider({ children }) {
     }
   }, []);
 
-  // Cargar todos los datos privados del panel de administración (requiere JWT)
+  // Cargar todos los datos privados del panel de administración desde Express (requiere Bearer JWT)
   const refreshAdminData = useCallback(async () => {
     setAdminDataLoading(true);
     try {
@@ -66,91 +87,191 @@ export function StoreProvider({ children }) {
       setVentas(salesRes.ventas || []);
       setMovimientosStock(movRes.movimientos || []);
       setTandas(tandasRes.tandas || []);
+      setCatalogError(null);
       setCatalogLoading(false);
     } finally {
       setAdminDataLoading(false);
     }
   }, []);
 
-  // Arranque inicial: limpiar localStorage viejo, restaurar sesión si existe o cargar catálogo público
+  // Arranque inicial y suscripción reactiva a Supabase Auth
   useEffect(() => {
     clearLegacyDemoStorage();
 
     let mounted = true;
-    (async () => {
-      const { accessToken, refreshToken } = getStoredTokens();
-      if (accessToken || refreshToken) {
-        try {
-          const meRes = await apiRequest('/api/auth/me', { auth: true });
-          if (mounted && meRes.user) {
-            setAdminUser(meRes.user);
-            await refreshAdminData();
-            if (mounted) setAuthLoading(false);
-            return;
-          }
-        } catch {
-          clearStoredTokens();
-        }
-      }
+    authActionInProgressRef.current = true;
 
-      if (mounted) {
-        setAuthLoading(false);
-        await fetchPublicCatalog();
+    (async () => {
+      try {
+        if (isSupabaseConfigured) {
+          const {
+            data: { session },
+          } = await supabase.auth.getSession();
+
+          if (session?.access_token) {
+            try {
+              const meRes = await apiRequest('/api/me', {
+                auth: true,
+                skipAuthExpiredEvent: true,
+              });
+
+              if (mounted && meRes?.user) {
+                verifiedAuthUserIdRef.current = session.user?.id || null;
+                setAdminUser(meRes.user);
+                try {
+                  await refreshAdminData();
+                } catch {
+                  if (mounted) await fetchPublicCatalog();
+                }
+                if (mounted) setAuthLoading(false);
+                return;
+              }
+            } catch (err) {
+              verifiedAuthUserIdRef.current = null;
+              if (err?.status === 401 || err?.status === 403) {
+                await supabase.auth.signOut().catch(() => {});
+              }
+            }
+          }
+        }
+
+        if (mounted) {
+          setAuthLoading(false);
+          await fetchPublicCatalog();
+        }
+      } finally {
+        authActionInProgressRef.current = false;
       }
     })();
 
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'INITIAL_SESSION' || authActionInProgressRef.current) {
+        return;
+      }
+
+      // Diferir tareas asíncronas fuera del callback sincrónico de Supabase Auth
+      setTimeout(async () => {
+        if (!mounted || authActionInProgressRef.current) return;
+
+        if (event === 'SIGNED_OUT' || !session?.access_token) {
+          if (verifiedAuthUserIdRef.current !== null) {
+            verifiedAuthUserIdRef.current = null;
+            resetAdminCollections();
+            await fetchPublicCatalog();
+          }
+          return;
+        }
+
+        if (
+          event === 'SIGNED_IN' &&
+          session.user?.id &&
+          session.user.id !== verifiedAuthUserIdRef.current
+        ) {
+          try {
+            const meRes = await apiRequest('/api/me', {
+              auth: true,
+              skipAuthExpiredEvent: true,
+            });
+            if (mounted && meRes?.user) {
+              verifiedAuthUserIdRef.current = session.user.id;
+              setAdminUser(meRes.user);
+              await refreshAdminData();
+            }
+          } catch (err) {
+            verifiedAuthUserIdRef.current = null;
+            if (err?.status === 401 || err?.status === 403) {
+              await supabase.auth.signOut().catch(() => {});
+            }
+            if (mounted) {
+              resetAdminCollections();
+              await fetchPublicCatalog();
+            }
+          }
+        }
+      }, 0);
+    });
+
     const handleSessionExpired = () => {
-      setAdminUser(null);
-      setVentas([]);
-      setMovimientosStock([]);
-      setTandas([]);
+      verifiedAuthUserIdRef.current = null;
+      resetAdminCollections();
+      supabase.auth.signOut().catch(() => {});
       fetchPublicCatalog();
     };
 
     window.addEventListener('sc:auth-expired', handleSessionExpired);
     return () => {
       mounted = false;
+      subscription?.unsubscribe();
       window.removeEventListener('sc:auth-expired', handleSessionExpired);
     };
-  }, [fetchPublicCatalog, refreshAdminData]);
+  }, [fetchPublicCatalog, refreshAdminData, resetAdminCollections]);
 
-  // --- Autenticación ---
+  // --- Autenticación con Supabase Auth + validación de rol en Express (/api/me) ---
   const loginAdmin = useCallback(
     async (email, password) => {
-      const data = await apiRequest('/api/auth/login', {
-        method: 'POST',
-        body: { email, password },
-      });
+      if (!isSupabaseConfigured) {
+        throw new Error(
+          'Faltan configurar VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY en el cliente.'
+        );
+      }
 
-      setStoredTokens({
-        accessToken: data.accessToken,
-        refreshToken: data.refreshToken,
-      });
-      setAdminUser(data.user);
-      await refreshAdminData();
-      return data.user;
+      authActionInProgressRef.current = true;
+      try {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: String(email || '').trim(),
+          password,
+        });
+
+        if (error || !data?.session?.access_token) {
+          throw new Error(formatSupabaseAuthError(error));
+        }
+
+        let meRes;
+        try {
+          meRes = await apiRequest('/api/me', {
+            auth: true,
+            skipAuthExpiredEvent: true,
+          });
+        } catch (err) {
+          verifiedAuthUserIdRef.current = null;
+          await supabase.auth.signOut().catch(() => {});
+          resetAdminCollections();
+          throw err;
+        }
+
+        if (!meRes?.user) {
+          verifiedAuthUserIdRef.current = null;
+          await supabase.auth.signOut().catch(() => {});
+          resetAdminCollections();
+          throw new Error('No se pudo validar el perfil de administrador.');
+        }
+
+        verifiedAuthUserIdRef.current = data.session.user?.id || null;
+        setAdminUser(meRes.user);
+        await refreshAdminData();
+        return meRes.user;
+      } finally {
+        authActionInProgressRef.current = false;
+      }
     },
-    [refreshAdminData]
+    [refreshAdminData, resetAdminCollections]
   );
 
   const logoutAdmin = useCallback(async () => {
-    const { refreshToken } = getStoredTokens();
+    authActionInProgressRef.current = true;
     try {
-      await apiRequest('/api/auth/logout', {
-        method: 'POST',
-        body: refreshToken ? { refreshToken } : {},
-      });
+      await supabase.auth.signOut();
     } catch {
-      // Limpiar localmente aunque falle la red
+      // Limpiar estado local incluso si falla la red
     } finally {
-      clearStoredTokens();
-      setAdminUser(null);
-      setVentas([]);
-      setMovimientosStock([]);
-      setTandas([]);
+      verifiedAuthUserIdRef.current = null;
+      resetAdminCollections();
+      authActionInProgressRef.current = false;
       await fetchPublicCatalog();
     }
-  }, [fetchPublicCatalog]);
+  }, [fetchPublicCatalog, resetAdminCollections]);
 
   // --- Productos e Inventario ---
   const applyStockChanges = useCallback(

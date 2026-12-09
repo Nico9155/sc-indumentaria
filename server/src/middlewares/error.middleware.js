@@ -25,6 +25,7 @@ function mapPostgresError(err) {
     const uniqueMessages = {
       usuarios_email_key: 'Ya existe un usuario registrado con ese correo electrónico.',
       uq_usuarios_email_lower: 'Ya existe un usuario registrado con ese correo electrónico.',
+      usuarios_auth_user_id_key: 'Ese usuario de Supabase Auth ya está vinculado a un perfil administrador.',
       categorias_nombre_key: 'Ya existe una categoría con ese nombre.',
       categorias_slug_key: 'Ya existe una categoría con ese identificador (slug).',
       productos_codigo_key: 'Ya existe un producto con ese código interno.',
@@ -129,21 +130,7 @@ export function errorHandler(err, _req, res, _next) {
     });
   }
 
-  // 3. Errores de JWT
-  if (err.name === 'TokenExpiredError') {
-    return res.status(401).json({
-      status: 'error',
-      message: 'La sesión expiró. Por favor, volvé a iniciar sesión.',
-    });
-  }
-  if (err.name === 'JsonWebTokenError') {
-    return res.status(401).json({
-      status: 'error',
-      message: 'Token de autenticación inválido.',
-    });
-  }
-
-  // 4. Errores de integridad / constraints de PostgreSQL
+  // 3. Errores de integridad / constraints de PostgreSQL
   const pgMapped = mapPostgresError(err);
   if (pgMapped) {
     return res.status(pgMapped.statusCode).json({

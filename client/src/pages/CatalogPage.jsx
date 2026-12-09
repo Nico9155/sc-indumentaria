@@ -279,11 +279,12 @@ export default function CatalogPage() {
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-x-3.5 gap-y-7 sm:gap-x-5 sm:gap-y-9 lg:grid-cols-4">
-            {filteredProducts.map((producto) => (
+            {filteredProducts.map((producto, index) => (
               <ProductCard
                 key={producto.id}
                 producto={producto}
                 categoriaNombre={categoryMap[producto.categoria_id] || ''}
+                priority={index < 4}
                 onSelect={(prod, colorName) =>
                   setModalState({ producto: prod, initialColor: colorName })
                 }

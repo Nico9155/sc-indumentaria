@@ -22,13 +22,13 @@ END;
 $$;
 
 -- -----------------------------------------------------------------------------
--- 1. Usuarios (Administradores del panel privado)
+-- 1. Usuarios (Administradores del panel privado vinculados a Supabase Auth)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS usuarios (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  auth_user_id UUID UNIQUE,
   nombre VARCHAR(100) NOT NULL CHECK (LENGTH(TRIM(nombre)) > 0),
   email VARCHAR(150) NOT NULL UNIQUE CHECK (LENGTH(TRIM(email)) > 0),
-  password_hash TEXT NOT NULL,
   rol VARCHAR(30) NOT NULL DEFAULT 'ADMIN' CHECK (rol IN ('ADMIN', 'SUPERADMIN')),
   activo BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -46,25 +46,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_usuarios_email_lower
   ON usuarios (LOWER(email));
 
 -- -----------------------------------------------------------------------------
--- 2. Refresh Tokens (Sesiones JWT rotativas y revocables)
--- -----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS refresh_tokens (
-  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  usuario_id BIGINT NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
-  token_hash TEXT NOT NULL UNIQUE,
-  expires_at TIMESTAMPTZ NOT NULL,
-  revoked BOOLEAN NOT NULL DEFAULT FALSE,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-DROP TRIGGER IF EXISTS trg_refresh_tokens_updated_at ON refresh_tokens;
-CREATE TRIGGER trg_refresh_tokens_updated_at
-BEFORE UPDATE ON refresh_tokens
-FOR EACH ROW EXECUTE FUNCTION set_updated_at();
-
--- -----------------------------------------------------------------------------
--- 3. Categorías de productos
+-- 2. Categorías de productos
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS categorias (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -321,10 +303,6 @@ FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 -- ÍNDICES DE RENDIMIENTO (Claves foráneas y búsquedas frecuentes)
 -- =============================================================================
 
--- Refresh tokens
-CREATE INDEX IF NOT EXISTS idx_refresh_tokens_usuario_id ON refresh_tokens (usuario_id);
-CREATE INDEX IF NOT EXISTS idx_refresh_tokens_expires_at ON refresh_tokens (expires_at) WHERE revoked = FALSE;
-
 -- Catálogo público y productos
 CREATE INDEX IF NOT EXISTS idx_productos_categoria_id ON productos (categoria_id);
 CREATE INDEX IF NOT EXISTS idx_productos_activos ON productos (categoria_id, created_at DESC) WHERE activo = TRUE;
@@ -357,16 +335,41 @@ CREATE INDEX IF NOT EXISTS idx_tanda_pedidos_venta_id ON tanda_pedidos (venta_id
 CREATE INDEX IF NOT EXISTS idx_tanda_pedidos_estado ON tanda_pedidos (tanda_id, estado);
 
 -- =============================================================================
+-- VISTA PÚBLICA DEL CATÁLOGO (Excluye precio_costo para clientes anónimos)
+-- =============================================================================
+
+CREATE OR REPLACE VIEW public.catalogo_publico AS
+SELECT
+  id,
+  categoria_id,
+  codigo,
+  nombre,
+  slug,
+  descripcion,
+  destacados,
+  nota_precio,
+  min_mayorista,
+  tabla_medidas_url,
+  precio_minorista,
+  precio_mayorista,
+  created_at
+FROM public.productos
+WHERE activo = TRUE;
+
+GRANT SELECT ON public.catalogo_publico TO anon, authenticated;
+
+-- =============================================================================
 -- SEGURIDAD EN SUPABASE (Row Level Security)
--- Express se conecta mediante Session Pooler con el rol postgres, que es dueño de
--- las tablas y por eso no queda sujeto a RLS (si se usara otro rol no dueño,
--- haría falta crear políticas). Habilitar RLS sin políticas bloquea cualquier
--- acceso público accidental
--- desde la API PostgREST de Supabase (rol anon / authenticated).
+-- Arquitectura híbrida:
+--   - Catálogo público: lectura directa desde Supabase vía vista catalogo_publico
+--     (sin precio_costo) + políticas SELECT en categorias, producto_variantes y
+--     producto_imagenes para anon / authenticated.
+--   - Panel Admin: Express se conecta por Session Pooler con el rol postgres
+--     (dueño de las tablas, no sujeto a RLS). El resto de las tablas permanece
+--     sin políticas públicas para bloquear todo acceso directo desde PostgREST.
 -- =============================================================================
 
 ALTER TABLE usuarios ENABLE ROW LEVEL SECURITY;
-ALTER TABLE refresh_tokens ENABLE ROW LEVEL SECURITY;
 ALTER TABLE categorias ENABLE ROW LEVEL SECURITY;
 ALTER TABLE productos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE producto_variantes ENABLE ROW LEVEL SECURITY;
@@ -377,5 +380,27 @@ ALTER TABLE venta_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE movimientos_inventario ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tandas ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tanda_pedidos ENABLE ROW LEVEL SECURITY;
+
+-- Políticas de lectura pública solo para el catálogo
+DROP POLICY IF EXISTS "Lectura publica categorias activas" ON categorias;
+CREATE POLICY "Lectura publica categorias activas"
+  ON categorias
+  FOR SELECT
+  TO anon, authenticated
+  USING (activa = TRUE);
+
+DROP POLICY IF EXISTS "Lectura publica variantes activas" ON producto_variantes;
+CREATE POLICY "Lectura publica variantes activas"
+  ON producto_variantes
+  FOR SELECT
+  TO anon, authenticated
+  USING (activa = TRUE);
+
+DROP POLICY IF EXISTS "Lectura publica imagenes de productos" ON producto_imagenes;
+CREATE POLICY "Lectura publica imagenes de productos"
+  ON producto_imagenes
+  FOR SELECT
+  TO anon, authenticated
+  USING (TRUE);
 
 COMMIT;

@@ -49,15 +49,15 @@ export default function AdminLogin() {
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Usuario o correo electrónico
+                Correo electrónico
               </label>
               <input
-                type="text"
+                type="email"
                 required
-                autoComplete="username"
+                autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="Ingresá tu usuario o correo"
+                placeholder="Ingresá tu correo electrónico"
                 className="mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#1E293B] focus:outline-none"
               />
             </div>

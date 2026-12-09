@@ -9,6 +9,7 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
+      injectRegister: 'script-defer',
       includeAssets: ['favicon.png', 'apple-touch-icon.png', 'logo.jpeg'],
       manifest: {
         name: 'SC Indumentaria',

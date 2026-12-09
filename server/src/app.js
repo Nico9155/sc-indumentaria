@@ -1,10 +1,9 @@
 import express from 'express';
 import cors from 'cors';
-import cookieParser from 'cookie-parser';
 import { env } from './config/env.js';
 import { pool } from './config/db.js';
 import { setupSwagger } from './config/swagger.js';
-import authRoutes from './routes/auth.routes.js';
+import { requireAuth } from './middlewares/auth.middleware.js';
 import productosRoutes from './routes/productos.routes.js';
 import inventarioRoutes from './routes/inventario.routes.js';
 import ventasRoutes from './routes/ventas.routes.js';
@@ -40,7 +39,6 @@ app.use(
   })
 );
 app.use(express.json());
-app.use(cookieParser());
 
 // Documentación interactiva OpenAPI 3.0 (/api-docs y /api-docs.json)
 setupSwagger(app);
@@ -99,8 +97,51 @@ app.get('/api/ping', async (_req, res) => {
   }
 });
 
-// Rutas de la API
-app.use('/api/auth', authRoutes);
+/**
+ * @openapi
+ * /api/me:
+ *   get:
+ *     tags:
+ *       - Autenticación
+ *     summary: Verificar sesión Supabase Auth y obtener perfil administrador
+ *     description: Valida el Bearer token con Supabase Auth y devuelve el perfil activo de la tabla public.usuarios.
+ *     security:
+ *       - BearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Perfil del administrador activo
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 user:
+ *                   type: object
+ *                   properties:
+ *                     id:
+ *                       type: integer
+ *                       example: 1
+ *                     nombre:
+ *                       type: string
+ *                       example: Administrador
+ *                     email:
+ *                       type: string
+ *                       example: admin@scindumentaria.com
+ *                     rol:
+ *                       type: string
+ *                       example: ADMIN
+ *       401:
+ *         description: Token ausente, inválido o expirado
+ *       403:
+ *         description: Usuario autenticado sin permisos de administrador activo
+ */
+app.get('/api/me', requireAuth, (req, res) => {
+  res.json({
+    user: req.user,
+  });
+});
+
+// Rutas de negocio de la API
 app.use('/api/productos', productosRoutes);
 app.use('/api/inventario', inventarioRoutes);
 app.use('/api/ventas', ventasRoutes);

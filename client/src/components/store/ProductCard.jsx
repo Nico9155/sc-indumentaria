@@ -6,7 +6,12 @@ import {
   getTotalStock,
 } from '../../utils/productHelpers';
 
-export default function ProductCard({ producto, categoriaNombre, onSelect }) {
+export default function ProductCard({
+  producto,
+  categoriaNombre,
+  onSelect,
+  priority = false,
+}) {
   const colors = getProductColors(producto);
   const [selectedColorIdx, setSelectedColorIdx] = useState(0);
 
@@ -31,7 +36,8 @@ export default function ProductCard({ producto, categoriaNombre, onSelect }) {
           <img
             src={activeColor.imagen_url}
             alt={`${producto.nombre} - ${activeColor.color}`}
-            loading="lazy"
+            loading={priority ? 'eager' : 'lazy'}
+            fetchPriority={priority ? 'high' : undefined}
             className="h-full w-full object-contain object-center transition-transform duration-300 group-hover:scale-[1.03]"
           />
         ) : (

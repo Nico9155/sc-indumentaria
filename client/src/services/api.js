@@ -1,18 +1,17 @@
+import { supabase } from '../lib/supabase';
+
 const RAW_API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 export const API_BASE_URL = RAW_API_URL.replace(/\/+$/, '');
 
-const TOKEN_KEYS = {
-  access: 'sc_auth_access_token',
-  refresh: 'sc_auth_refresh_token',
-};
-
-// Claves viejas del prototipo local que limpiamos automáticamente
+// Claves viejas del prototipo local y tokens manuales previos que limpiamos automáticamente
 const LEGACY_DEMO_KEYS = [
   'sc_indumentaria_productos_v3',
   'sc_indumentaria_ventas_v2',
   'sc_indumentaria_movimientos_stock_v2',
   'sc_indumentaria_admin_auth_v1',
   'sc_indumentaria_tandas_v1',
+  'sc_auth_access_token',
+  'sc_auth_refresh_token',
 ];
 
 export function clearLegacyDemoStorage() {
@@ -23,84 +22,26 @@ export function clearLegacyDemoStorage() {
   }
 }
 
-export function getStoredTokens() {
-  try {
-    return {
-      accessToken: localStorage.getItem(TOKEN_KEYS.access),
-      refreshToken: localStorage.getItem(TOKEN_KEYS.refresh),
-    };
-  } catch {
-    return { accessToken: null, refreshToken: null };
-  }
-}
-
-export function setStoredTokens({ accessToken, refreshToken }) {
-  try {
-    if (accessToken) {
-      localStorage.setItem(TOKEN_KEYS.access, accessToken);
-    }
-    if (refreshToken) {
-      localStorage.setItem(TOKEN_KEYS.refresh, refreshToken);
-    }
-  } catch {
-    // Ignorar errores de cuota
-  }
-}
-
-export function clearStoredTokens() {
-  try {
-    localStorage.removeItem(TOKEN_KEYS.access);
-    localStorage.removeItem(TOKEN_KEYS.refresh);
-  } catch {
-    // Ignorar
-  }
-}
-
-let refreshPromise = null;
-
-async function attemptTokenRefresh() {
-  if (refreshPromise) return refreshPromise;
-
-  refreshPromise = (async () => {
-    const { refreshToken } = getStoredTokens();
-    const res = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(refreshToken ? { refreshToken } : {}),
-    });
-
-    if (!res.ok) {
-      clearStoredTokens();
-      throw new Error('Sesión expirada');
-    }
-
-    const data = await res.json();
-    setStoredTokens({
-      accessToken: data.accessToken,
-      refreshToken: data.refreshToken,
-    });
-    return data;
-  })();
-
-  try {
-    return await refreshPromise;
-  } finally {
-    refreshPromise = null;
-  }
-}
-
 /**
- * Cliente HTTP centralizado con soporte de Bearer JWT y rotación transparente de sesión (7 días).
+ * Cliente HTTP centralizado para las rutas privadas del panel Admin (Express).
+ * Antes de cada request privado obtiene el access_token actual desde supabase.auth.getSession()
+ * y lo envía en el header Authorization: Bearer <token>.
  */
-export async function apiRequest(path, { method = 'GET', body, auth = false, _retried = false } = {}) {
+export async function apiRequest(
+  path,
+  { method = 'GET', body, auth = false, skipAuthExpiredEvent = false } = {}
+) {
   const headers = {};
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
 
   if (auth) {
-    const { accessToken } = getStoredTokens();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    const accessToken = session?.access_token;
+
     if (accessToken) {
       headers.Authorization = `Bearer ${accessToken}`;
     }
@@ -108,25 +49,16 @@ export async function apiRequest(path, { method = 'GET', body, auth = false, _re
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method,
-    credentials: 'include',
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
-  // Si venció el Access Token (1h) pero existe Refresh Token (7d), renovar en segundo plano y reintentar
-  if (response.status === 401 && auth && !_retried) {
-    try {
-      await attemptTokenRefresh();
-      return await apiRequest(path, { method, body, auth, _retried: true });
-    } catch {
-      clearStoredTokens();
-      window.dispatchEvent(new CustomEvent('sc:auth-expired'));
-    }
-  }
-
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
+    if (response.status === 401 && auth && !skipAuthExpiredEvent) {
+      window.dispatchEvent(new CustomEvent('sc:auth-expired'));
+    }
     const error = new Error(data.message || 'Error al comunicarse con el servidor.');
     error.status = response.status;
     throw error;
