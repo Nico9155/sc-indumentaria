@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Package,
@@ -28,10 +28,15 @@ export default function AdminPage() {
     adminUser,
     authLoading,
     adminDataLoading,
+    ensureAdminSession,
     logoutAdmin,
     refreshAdminData,
   } = useStore();
   const [activeTab, setActiveTab] = useState('productos');
+
+  useEffect(() => {
+    ensureAdminSession();
+  }, [ensureAdminSession]);
 
   if (authLoading) {
     return (

@@ -45,8 +45,12 @@ export function StoreProvider({ children }) {
 
   const authActionInProgressRef = useRef(false);
   const verifiedAuthUserIdRef = useRef(null);
+  const hasAdminCatalogRef = useRef(false);
+  const adminSessionCheckedRef = useRef(false);
+  const adminSessionPromiseRef = useRef(null);
 
   const resetAdminCollections = useCallback(() => {
+    hasAdminCatalogRef.current = false;
     setAdminUser(null);
     setVentas([]);
     setMovimientosStock([]);
@@ -58,10 +62,14 @@ export function StoreProvider({ children }) {
     try {
       setCatalogError(null);
       const data = await fetchPublicCatalogFromSupabase();
-      setCategorias(data.categorias || []);
-      setProductos(data.productos || []);
+      if (!hasAdminCatalogRef.current) {
+        setCategorias(data.categorias || []);
+        setProductos(data.productos || []);
+      }
     } catch (err) {
-      setCatalogError(err.message || 'No se pudo cargar el catálogo.');
+      if (!hasAdminCatalogRef.current) {
+        setCatalogError(err.message || 'No se pudo cargar el catálogo.');
+      }
     } finally {
       setCatalogLoading(false);
     }
@@ -79,6 +87,7 @@ export function StoreProvider({ children }) {
         apiRequest('/api/pedidos', { auth: true }),
       ]);
 
+      hasAdminCatalogRef.current = true;
       setCategorias(adminCatProd.categorias || []);
       setProductos(adminCatProd.productos || []);
       if (Array.isArray(mpRes.medios_pago) && mpRes.medios_pago.length > 0) {
@@ -94,14 +103,14 @@ export function StoreProvider({ children }) {
     }
   }, []);
 
-  // Arranque inicial y suscripción reactiva a Supabase Auth
-  useEffect(() => {
-    clearLegacyDemoStorage();
+  // Validar sesión admin contra GET /api/me bajo demanda (solo al entrar a /admin)
+  const ensureAdminSession = useCallback(async () => {
+    if (adminSessionCheckedRef.current) return;
+    if (adminSessionPromiseRef.current) return adminSessionPromiseRef.current;
 
-    let mounted = true;
-    authActionInProgressRef.current = true;
-
-    (async () => {
+    const task = (async () => {
+      authActionInProgressRef.current = true;
+      setAuthLoading(true);
       try {
         if (isSupabaseConfigured) {
           const {
@@ -115,15 +124,14 @@ export function StoreProvider({ children }) {
                 skipAuthExpiredEvent: true,
               });
 
-              if (mounted && meRes?.user) {
+              if (meRes?.user) {
                 verifiedAuthUserIdRef.current = session.user?.id || null;
                 setAdminUser(meRes.user);
                 try {
                   await refreshAdminData();
                 } catch {
-                  if (mounted) await fetchPublicCatalog();
+                  // Mantener al admin autenticado aunque falle una carga puntual
                 }
-                if (mounted) setAuthLoading(false);
                 return;
               }
             } catch (err) {
@@ -134,15 +142,24 @@ export function StoreProvider({ children }) {
             }
           }
         }
-
-        if (mounted) {
-          setAuthLoading(false);
-          await fetchPublicCatalog();
-        }
       } finally {
+        adminSessionCheckedRef.current = true;
         authActionInProgressRef.current = false;
+        adminSessionPromiseRef.current = null;
+        setAuthLoading(false);
       }
     })();
+
+    adminSessionPromiseRef.current = task;
+    return task;
+  }, [refreshAdminData]);
+
+  // Arranque inicial: cargar catálogo público al instante desde Supabase sin esperar a /api/me
+  useEffect(() => {
+    clearLegacyDemoStorage();
+
+    let mounted = true;
+    fetchPublicCatalog();
 
     const {
       data: { subscription },
@@ -166,6 +183,7 @@ export function StoreProvider({ children }) {
 
         if (
           event === 'SIGNED_IN' &&
+          adminSessionCheckedRef.current &&
           session.user?.id &&
           session.user.id !== verifiedAuthUserIdRef.current
         ) {
@@ -249,6 +267,8 @@ export function StoreProvider({ children }) {
         }
 
         verifiedAuthUserIdRef.current = data.session.user?.id || null;
+        adminSessionCheckedRef.current = true;
+        setAuthLoading(false);
         setAdminUser(meRes.user);
         await refreshAdminData();
         return meRes.user;
@@ -549,6 +569,7 @@ export function StoreProvider({ children }) {
         adminDataLoading,
         loginAdmin,
         logoutAdmin,
+        ensureAdminSession,
         refreshAdminData,
         fetchPublicCatalog,
         applyStockChanges,
