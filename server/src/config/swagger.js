@@ -23,6 +23,7 @@ const swaggerOptions = {
     tags: [
       { name: 'Sistema', description: 'Estado del servicio y keep-alive de base de datos' },
       { name: 'Autenticación', description: 'Verificación de perfil administrador con Supabase Auth' },
+      { name: 'Categorías', description: 'Administración y visibilidad de categorías del catálogo' },
       { name: 'Productos', description: 'Catálogo público en ARS y administración de prendas/variantes' },
       { name: 'Inventario', description: 'Ajustes de stock y auditoría de movimientos' },
       { name: 'Ventas y Caja', description: 'Registro atómico de tickets, anulaciones y resumen financiero' },

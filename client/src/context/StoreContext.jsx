@@ -346,6 +346,68 @@ export function StoreProvider({ children }) {
     return res.producto;
   }, []);
 
+  const updateProduct = useCallback(async (productoId, productData) => {
+    const res = await apiRequest(`/api/productos/${productoId}`, {
+      method: 'PUT',
+      auth: true,
+      body: productData,
+    });
+
+    if (res.producto) {
+      setProductos((prev) =>
+        prev.map((prod) => (prod.id === productoId ? res.producto : prod))
+      );
+    }
+    return res.producto;
+  }, []);
+
+  // --- Categorías ---
+  const createCategory = useCallback(async (categoryData) => {
+    const res = await apiRequest('/api/categorias', {
+      method: 'POST',
+      auth: true,
+      body: categoryData,
+    });
+    if (res.categoria) {
+      setCategorias((prev) => [...prev, res.categoria]);
+    }
+    return res.categoria;
+  }, []);
+
+  const updateCategory = useCallback(async (categoriaId, categoryData) => {
+    const res = await apiRequest(`/api/categorias/${categoriaId}`, {
+      method: 'PUT',
+      auth: true,
+      body: categoryData,
+    });
+    if (res.categoria) {
+      setCategorias((prev) =>
+        prev.map((cat) => (cat.id === categoriaId ? res.categoria : cat))
+      );
+    }
+    return res.categoria;
+  }, []);
+
+  const toggleCategoryActive = useCallback(async (categoriaId) => {
+    const res = await apiRequest(`/api/categorias/${categoriaId}/activa`, {
+      method: 'PATCH',
+      auth: true,
+    });
+    const updatedActiva = res.categoria?.activa;
+    setCategorias((prev) =>
+      prev.map((cat) =>
+        cat.id === categoriaId
+          ? {
+              ...cat,
+              activa:
+                typeof updatedActiva === 'boolean' ? updatedActiva : !cat.activa,
+            }
+          : cat
+      )
+    );
+    return res.categoria;
+  }, []);
+
   // --- Ventas y Caja ---
   const registerSale = useCallback(async ({ items, medio_pago, cliente_nota }) => {
     if (!items || items.length === 0) {
@@ -575,6 +637,10 @@ export function StoreProvider({ children }) {
         applyStockChanges,
         toggleProductActive,
         createProduct,
+        updateProduct,
+        createCategory,
+        updateCategory,
+        toggleCategoryActive,
         registerSale,
         voidSale,
         createTanda,

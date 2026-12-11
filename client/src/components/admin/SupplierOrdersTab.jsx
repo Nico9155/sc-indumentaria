@@ -45,7 +45,14 @@ export default function SupplierOrdersTab() {
   } = useStore();
 
   const activeProducts = useMemo(
-    () => productos.filter((p) => p.activo),
+    () =>
+      productos
+        .filter((p) => p.activo)
+        .map((p) => ({
+          ...p,
+          variantes: p.variantes.filter((v) => v.activa !== false),
+        }))
+        .filter((p) => p.variantes.length > 0),
     [productos]
   );
 

@@ -47,7 +47,7 @@ router.get('/admin', requireAuth, listAdminCatalog);
  *   post:
  *     tags:
  *       - Productos
- *     summary: Crear un nuevo producto con variantes e imágenes por color
+ *     summary: Crear una nueva prenda con matriz automática de colores × talles en stock (0)
  *     security:
  *       - BearerAuth: []
  *     requestBody:
@@ -59,7 +59,6 @@ router.get('/admin', requireAuth, listAdminCatalog);
  *             required:
  *               - nombre
  *               - categoria_id
- *               - variantes
  *             properties:
  *               nombre:
  *                 type: string
@@ -72,6 +71,16 @@ router.get('/admin', requireAuth, listAdminCatalog);
  *                 example: 3
  *               descripcion:
  *                 type: string
+ *               destacados:
+ *                 type: array
+ *                 items:
+ *                   type: string
+ *               nota_precio:
+ *                 type: string
+ *                 nullable: true
+ *               tabla_medidas_url:
+ *                 type: string
+ *                 nullable: true
  *               precio_costo:
  *                 type: number
  *                 example: 30000
@@ -85,7 +94,10 @@ router.get('/admin', requireAuth, listAdminCatalog);
  *               min_mayorista:
  *                 type: integer
  *                 example: 5
- *               variantes:
+ *               activo:
+ *                 type: boolean
+ *                 example: true
+ *               colores:
  *                 type: array
  *                 items:
  *                   type: object
@@ -96,15 +108,16 @@ router.get('/admin', requireAuth, listAdminCatalog);
  *                     color_hex:
  *                       type: string
  *                       example: "#111827"
- *                     talle:
- *                       type: string
- *                       example: L
- *                     stock:
- *                       type: integer
- *                       example: 5
  *                     imagen_url:
  *                       type: string
  *                       example: /productos/remera-algodon-negro.jpg
+ *                     es_principal:
+ *                       type: boolean
+ *               talles:
+ *                 type: array
+ *                 items:
+ *                   type: string
+ *                 example: ["S", "M", "L", "XL"]
  *     responses:
  *       201:
  *         description: Producto y variantes creados en transacción atómica
@@ -117,7 +130,7 @@ router.post('/', requireAuth, createProduct);
  *   put:
  *     tags:
  *       - Productos
- *     summary: Actualizar datos y precios de un producto
+ *     summary: Actualizar datos, tags, precios, colores y talles (sincronizando stock faltante en 0)
  *     security:
  *       - BearerAuth: []
  *     parameters:

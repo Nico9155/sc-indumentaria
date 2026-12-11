@@ -39,6 +39,8 @@ function mapPostgresError(err) {
         'Este producto ya tiene una imagen marcada como principal.',
       uq_producto_imagenes_prod_url:
         'Esa imagen ya está asociada a este producto.',
+      uq_producto_imagenes_prod_color_url:
+        'Esa imagen ya está asociada a este color del producto.',
       medios_pago_nombre_key: 'Ya existe un medio de pago con ese nombre.',
     };
 

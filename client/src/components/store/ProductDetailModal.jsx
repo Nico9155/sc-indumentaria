@@ -28,6 +28,7 @@ export default function ProductDetailModal({
       key: `color-${c.color}`,
       label: c.color,
       colorName: c.color,
+      hex: c.hex,
       url: c.imagen_url,
     }));
     if (producto.tabla_medidas_url) {
@@ -144,7 +145,7 @@ export default function ProductDetailModal({
         {/* Columna Galería de Fotos (object-contain sin recortes) */}
         <div className="flex w-full shrink-0 flex-col border-b border-slate-200 bg-[#F7F7F7] sm:w-1/2 sm:border-b-0 sm:border-r">
           <div className="relative flex aspect-square w-full items-center justify-center bg-white p-4 sm:aspect-auto sm:min-h-[380px] sm:flex-1 sm:p-5">
-            {activeSlide?.url && (
+            {activeSlide?.url ? (
               <img
                 src={activeSlide.url}
                 alt={
@@ -155,6 +156,14 @@ export default function ProductDetailModal({
                 loading="lazy"
                 className="max-h-full max-w-full object-contain object-center"
               />
+            ) : (
+              <div className="flex flex-col items-center justify-center gap-2 text-xs text-slate-400">
+                <span
+                  className="h-10 w-10 rounded-full border border-slate-300 shadow-xs"
+                  style={{ backgroundColor: activeSlide?.hex || '#1E293B' }}
+                />
+                <span>Sin imagen cargada</span>
+              </div>
             )}
 
             {/* Etiqueta inferior izquierda */}
@@ -210,12 +219,19 @@ export default function ProductDetailModal({
                         : 'border-slate-200 opacity-80 hover:opacity-100'
                     }`}
                   >
-                    <img
-                      src={slide.url}
-                      alt={slide.label}
-                      loading="lazy"
-                      className="h-full w-full object-contain"
-                    />
+                    {slide.url ? (
+                      <img
+                        src={slide.url}
+                        alt={slide.label}
+                        loading="lazy"
+                        className="h-full w-full object-contain"
+                      />
+                    ) : (
+                      <span
+                        className="h-6 w-6 rounded-full border border-slate-300"
+                        style={{ backgroundColor: slide.hex || '#1E293B' }}
+                      />
+                    )}
                     {isMedidas && (
                       <span className="absolute inset-x-0 bottom-0 bg-[#1E293B]/90 py-0.5 text-center text-[9px] font-bold uppercase tracking-wider text-white">
                         Medidas

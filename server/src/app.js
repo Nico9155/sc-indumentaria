@@ -5,6 +5,7 @@ import { pool } from './config/db.js';
 import { setupSwagger } from './config/swagger.js';
 import { requireAuth } from './middlewares/auth.middleware.js';
 import productosRoutes from './routes/productos.routes.js';
+import categoriasRoutes from './routes/categorias.routes.js';
 import inventarioRoutes from './routes/inventario.routes.js';
 import ventasRoutes from './routes/ventas.routes.js';
 import pedidosRoutes from './routes/pedidos.routes.js';
@@ -143,6 +144,7 @@ app.get('/api/me', requireAuth, (req, res) => {
 
 // Rutas de negocio de la API
 app.use('/api/productos', productosRoutes);
+app.use('/api/categorias', categoriasRoutes);
 app.use('/api/inventario', inventarioRoutes);
 app.use('/api/ventas', ventasRoutes);
 app.use('/api/pedidos', pedidosRoutes);

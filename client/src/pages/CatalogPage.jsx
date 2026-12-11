@@ -28,39 +28,70 @@ export default function CatalogPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [modalState, setModalState] = useState(null); // { producto, initialColor }
 
+  const activeCategories = useMemo(
+    () => categorias.filter((c) => c.activa !== false),
+    [categorias]
+  );
+
+  const activeCategoryIds = useMemo(
+    () => new Set(activeCategories.map((c) => c.id)),
+    [activeCategories]
+  );
+
   const categoryMap = useMemo(() => {
     const map = {};
-    categorias.forEach((c) => {
+    activeCategories.forEach((c) => {
       map[c.id] = c.nombre;
     });
     return map;
-  }, [categorias]);
+  }, [activeCategories]);
 
   const activeProducts = useMemo(() => {
-    return productos.filter((p) => p.activo);
-  }, [productos]);
+    return productos
+      .filter((p) => p.activo && activeCategoryIds.has(p.categoria_id))
+      .map((p) => {
+        const hasInactiveVariants = p.variantes?.some((v) => v.activa === false);
+        if (!hasInactiveVariants) return p;
+        return {
+          ...p,
+          variantes: p.variantes.filter((v) => v.activa !== false),
+        };
+      })
+      .filter((p) => p.variantes && p.variantes.length > 0);
+  }, [productos, activeCategoryIds]);
 
-  // Mostrar en el catálogo público solo las categorías con al menos 1 producto activo
+  // Mostrar en el catálogo público solo las categorías activas con al menos 1 producto visible
   const visibleCategories = useMemo(() => {
     const usedCatIds = new Set(activeProducts.map((p) => p.categoria_id));
-    return categorias.filter((c) => usedCatIds.has(c.id));
-  }, [categorias, activeProducts]);
+    return activeCategories.filter((c) => usedCatIds.has(c.id));
+  }, [activeCategories, activeProducts]);
+
+  const effectiveCategoryId = useMemo(() => {
+    if (selectedCategoryId === 'all') return 'all';
+    return visibleCategories.some((c) => c.id === selectedCategoryId)
+      ? selectedCategoryId
+      : 'all';
+  }, [selectedCategoryId, visibleCategories]);
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return activeProducts.filter((p) => {
       const matchesCat =
-        selectedCategoryId === 'all' || p.categoria_id === selectedCategoryId;
+        effectiveCategoryId === 'all' || p.categoria_id === effectiveCategoryId;
       if (!matchesCat) return false;
       if (!q) return true;
       const catName = (categoryMap[p.categoria_id] || '').toLowerCase();
+      const tagsMatch = Array.isArray(p.destacados)
+        ? p.destacados.some((t) => String(t).toLowerCase().includes(q))
+        : false;
       return (
         p.nombre.toLowerCase().includes(q) ||
         catName.includes(q) ||
-        (p.descripcion || '').toLowerCase().includes(q)
+        (p.descripcion || '').toLowerCase().includes(q) ||
+        tagsMatch
       );
     });
-  }, [activeProducts, selectedCategoryId, searchQuery, categoryMap]);
+  }, [activeProducts, effectiveCategoryId, searchQuery, categoryMap]);
 
   return (
     <div className="flex min-h-screen flex-col bg-white text-[#111827]">
@@ -185,7 +216,7 @@ export default function CatalogPage() {
               type="button"
               onClick={() => setSelectedCategoryId('all')}
               className={`shrink-0 rounded-md px-3.5 py-1.5 text-xs font-semibold uppercase tracking-wider transition sm:text-[13px] ${
-                selectedCategoryId === 'all'
+                effectiveCategoryId === 'all'
                   ? 'bg-[#1E293B] text-white'
                   : 'bg-[#F5F5F5] text-slate-700 hover:bg-slate-200'
               }`}
@@ -193,7 +224,7 @@ export default function CatalogPage() {
               Todos
             </button>
             {visibleCategories.map((cat) => {
-              const isActive = selectedCategoryId === cat.id;
+              const isActive = effectiveCategoryId === cat.id;
               return (
                 <button
                   key={cat.id}
@@ -218,9 +249,9 @@ export default function CatalogPage() {
         <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
           <div>
             <h1 className="text-base font-bold uppercase tracking-wide text-[#111827] sm:text-lg">
-              {selectedCategoryId === 'all'
+              {effectiveCategoryId === 'all'
                 ? 'Catálogo Completo'
-                : categoryMap[selectedCategoryId]}
+                : categoryMap[effectiveCategoryId]}
             </h1>
             <p className="text-xs text-slate-500">
               Tocá cualquier artículo para ver colores, tabla de talles y

@@ -8,6 +8,7 @@ import {
   LogOut,
   ExternalLink,
   RefreshCw,
+  Pencil,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import AdminLogin from '../components/admin/AdminLogin';
@@ -33,10 +34,27 @@ export default function AdminPage() {
     refreshAdminData,
   } = useStore();
   const [activeTab, setActiveTab] = useState('productos');
+  const [editMode, setEditMode] = useState(false);
 
   useEffect(() => {
     ensureAdminSession();
   }, [ensureAdminSession]);
+
+  useEffect(() => {
+    if (!adminUser) {
+      setEditMode(false);
+    }
+  }, [adminUser]);
+
+  const handleToggleEditMode = () => {
+    setEditMode((prev) => {
+      const next = !prev;
+      if (next && activeTab !== 'productos') {
+        setActiveTab('productos');
+      }
+      return next;
+    });
+  };
 
   if (authLoading) {
     return (
@@ -69,7 +87,7 @@ export default function AdminPage() {
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={refreshAdminData}
@@ -80,19 +98,37 @@ export default function AdminPage() {
               <RefreshCw
                 className={`h-3.5 w-3.5 ${adminDataLoading ? 'animate-spin' : ''}`}
               />
-              <span className="hidden sm:inline">Actualizar</span>
+              <span className="hidden md:inline">Actualizar</span>
             </button>
             <Link
               to="/"
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-600 px-3 py-1.5 text-xs font-medium text-slate-100 transition hover:bg-slate-700"
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-600 px-2.5 py-1.5 text-xs font-medium text-slate-100 transition hover:bg-slate-700 sm:px-3"
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              Ver Tienda
+              Ver tienda
             </Link>
             <button
               type="button"
+              aria-pressed={editMode}
+              onClick={handleToggleEditMode}
+              title={
+                editMode
+                  ? 'Desactivar Modo Editar'
+                  : 'Activar Modo Editar catálogo'
+              }
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs transition sm:px-3 ${
+                editMode
+                  ? 'border-amber-400 bg-amber-400 font-bold text-[#081221] shadow-xs ring-2 ring-amber-400/35 hover:bg-amber-300'
+                  : 'border-slate-600 bg-transparent font-medium text-slate-100 hover:bg-slate-700'
+              }`}
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              <span>Modo Editar</span>
+            </button>
+            <button
+              type="button"
               onClick={logoutAdmin}
-              className="inline-flex items-center gap-1.5 rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-[#111827]"
+              className="inline-flex items-center gap-1.5 rounded-md bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-[#111827] sm:px-3"
             >
               <LogOut className="h-3.5 w-3.5" />
               Salir
@@ -127,7 +163,7 @@ export default function AdminPage() {
 
       {/* Contenido de pestaña */}
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
-        {activeTab === 'productos' && <ProductsStockTab />}
+        {activeTab === 'productos' && <ProductsStockTab editMode={editMode} />}
         {activeTab === 'pedidos' && <SupplierOrdersTab />}
         {activeTab === 'ventas' && (
           <RegisterSaleTab onSaleCompleted={() => setActiveTab('caja')} />

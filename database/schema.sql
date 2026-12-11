@@ -165,9 +165,11 @@ FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 CREATE UNIQUE INDEX IF NOT EXISTS uq_producto_imagenes_principal
   ON producto_imagenes (producto_id) WHERE es_principal = TRUE;
 
--- Evita cargar dos veces la misma URL de imagen en el mismo producto
-CREATE UNIQUE INDEX IF NOT EXISTS uq_producto_imagenes_prod_url
-  ON producto_imagenes (producto_id, url);
+-- Evita duplicar la misma combinación de color + URL dentro de un mismo producto,
+-- permitiendo que dos colores distintos compartan temporalmente una misma URL si hace falta.
+DROP INDEX IF EXISTS uq_producto_imagenes_prod_url;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_producto_imagenes_prod_color_url
+  ON producto_imagenes (producto_id, COALESCE(LOWER(TRIM(color)), ''), url);
 
 -- -----------------------------------------------------------------------------
 -- 7. Medios de pago (Normalizado para escalabilidad de caja)
@@ -340,21 +342,23 @@ CREATE INDEX IF NOT EXISTS idx_tanda_pedidos_estado ON tanda_pedidos (tanda_id, 
 
 CREATE OR REPLACE VIEW public.catalogo_publico AS
 SELECT
-  id,
-  categoria_id,
-  codigo,
-  nombre,
-  slug,
-  descripcion,
-  destacados,
-  nota_precio,
-  min_mayorista,
-  tabla_medidas_url,
-  precio_minorista,
-  precio_mayorista,
-  created_at
-FROM public.productos
-WHERE activo = TRUE;
+  p.id,
+  p.categoria_id,
+  p.codigo,
+  p.nombre,
+  p.slug,
+  p.descripcion,
+  p.destacados,
+  p.nota_precio,
+  p.min_mayorista,
+  p.tabla_medidas_url,
+  p.precio_minorista,
+  p.precio_mayorista,
+  p.created_at
+FROM public.productos p
+JOIN public.categorias c ON c.id = p.categoria_id
+WHERE p.activo = TRUE
+  AND c.activa = TRUE;
 
 GRANT SELECT ON public.catalogo_publico TO anon, authenticated;
 

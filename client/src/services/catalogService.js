@@ -1,5 +1,46 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
+const COLOR_HEX_FALLBACKS = [
+  ['azul marino', '#1E293B'],
+  ['azul francia', '#1D4ED8'],
+  ['azul', '#1E3A8A'],
+  ['negro', '#111827'],
+  ['blanco', '#F8FAFC'],
+  ['gris melange', '#9CA3AF'],
+  ['gris', '#6B7280'],
+  ['rojo', '#B91C1C'],
+  ['bordo', '#7F1D1D'],
+  ['verde oscuro', '#14532D'],
+  ['verde lima', '#65A30D'],
+  ['verde oliva', '#4B553A'],
+  ['verde militar', '#4B553A'],
+  ['verde', '#1F4D36'],
+  ['beige', '#C2B299'],
+  ['arena', '#C2B299'],
+  ['caqui', '#C2B299'],
+  ['marron', '#78350F'],
+  ['naranja', '#EA580C'],
+  ['amarillo', '#EAB308'],
+  ['celeste', '#38BDF8'],
+  ['rosa', '#F472B6'],
+  ['violeta', '#7C3AED'],
+];
+
+function inferColorHex(colorName) {
+  const normalized = String(colorName || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+
+  for (const [key, hex] of COLOR_HEX_FALLBACKS) {
+    if (normalized === key || normalized.includes(key)) {
+      return hex;
+    }
+  }
+  return '#1E293B';
+}
+
 /**
  * Ensambla los productos públicos con sus imágenes por color y variantes activas,
  * respetando exactamente el contrato que consumen los componentes de la tienda.
@@ -40,7 +81,7 @@ function hydratePublicProducts(productRows, imageRows, variantRows) {
         if (!colorMediaMap.has(key)) {
           colorMediaMap.set(key, {
             url: img.url,
-            color_hex: img.color_hex || '#1E293B',
+            color_hex: img.color_hex || inferColorHex(img.color),
           });
         }
       }
@@ -60,7 +101,7 @@ function hydratePublicProducts(productRows, imageRows, variantRows) {
         producto_id: pid,
         sku: v.sku ?? null,
         color: v.color,
-        color_hex: media?.color_hex || '#1E293B',
+        color_hex: media?.color_hex || inferColorHex(v.color),
         talle: v.talle,
         imagen_url: media?.url || principalImg?.url || null,
         stock: Number(v.stock) || 0,
@@ -141,11 +182,16 @@ export async function fetchPublicCatalogFromSupabase() {
     activa: Boolean(c.activa ?? true),
   }));
 
+  const activeCategoryIds = new Set(categorias.map((c) => c.id));
+  const visibleProductRows = (prodRes.data || []).filter((p) =>
+    activeCategoryIds.has(Number(p.categoria_id))
+  );
+
   const productos = hydratePublicProducts(
-    prodRes.data || [],
+    visibleProductRows,
     imgRes.data || [],
     varRes.data || []
-  );
+  ).filter((p) => p.variantes.length > 0);
 
   return { categorias, productos };
 }
